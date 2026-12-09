@@ -2,9 +2,9 @@
 
 Experimental compatibility-layer project targeting the Nintendo Switch edition of Skyrim on iOS. Independent of the PC-edition project.
 
-## 0.1.0 — Project Foundation
+## 0.2.0 — Switch Game Data Integration
 
-This version builds a small native iOS diagnostic shell and portable C++ runtime foundation. It does **not** load or execute Skyrim, implement Horizon OS or NVN, or translate game code. No game binaries, assets, firmware or keys are included. Use only legally obtained game data where permitted.
+This version builds a native iOS diagnostic shell, portable C++ runtime foundation and a local game resource scanner. It does **not** load or execute Skyrim, implement Horizon OS or NVN, or translate game code. No game binaries, assets, firmware or keys are included. Use only legally obtained game data where permitted.
 
 ## Build
 Host tests:
@@ -21,5 +21,12 @@ cmake --build build-ios --config Release
 ```
 The resulting unsigned app is not directly installable. Device signing and testing are separate steps. The first target device is iPhone 13.
 
+## Resource integration
+Use already accessible, lawfully obtained extracted resources only. On a signed device, open Files > On My iPhone > Skyrim Switch iOS > GameData, copy your resource directory (including nested RomFS/Data folders if present), then tap Scan GameData. The app scans locally and saves game-data-manifest.json in its Documents folder. No files are uploaded. On a host, after building, run:
+```sh
+./build/game_data_scan /path/to/extracted/resources > game-data-manifest.json
+```
+Windows multi-config builds may place the executable in build/Release. Exit code 0 indicates a candidate resource layout, 1 means missing/incomplete data, 2 means invocation or unexpected error. The scanner records relative paths and sizes, skips links and protected container/key/executable formats, and bounds traversal. Candidate detection uses nonempty Skyrim.esm and at least one BSA file, independent of nesting and ASCII filename case. These are preliminary heuristics, not proof of Switch edition, authenticity, archive integrity or compatibility. Actual Switch resource layout still needs validation. No extraction, decryption, content loading or executable launch is implemented.
+
 ## Next milestone
-0.2.0 — Switch Game Data Integration: validate a user-supplied, lawfully accessible extracted data directory and build a local manifest. No DRM circumvention or game asset redistribution.
+0.3.0 — NSO Module Loader: safe metadata parsing of lawfully accessible unencrypted modules; synthetic fixtures first.

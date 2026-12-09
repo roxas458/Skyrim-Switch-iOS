@@ -1,7 +1,7 @@
 # Architecture and acceptance gates
 
 - Foundation: portable C++17 lifecycle and native UIKit diagnostics.
-- Data: validate extracted, user-supplied game data without including proprietary files.
+- Data: implemented bounded local directory scanning, candidate resource detection and JSON inventory. File names and sizes are not format/integrity validation or runtime mounting. Actual Switch resource fixtures and device import testing remain pending.
 - Modules: parse accessible NSO metadata with bounds checks; no game execution at this stage.
 - CPU: research static ARM64 adaptation, relocations and ABI boundaries. Shared ISA alone does not establish compatibility.
 - OS: implement required service semantics only after observing legitimate test cases.
