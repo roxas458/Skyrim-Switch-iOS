@@ -2,9 +2,9 @@
 
 Experimental compatibility-layer project targeting the Nintendo Switch edition of Skyrim on iOS. Independent of the PC-edition project.
 
-## 0.2.0 — Switch Game Data Integration
+## 0.3.0 — NSO Module Loader
 
-This version builds a native iOS diagnostic shell, portable C++ runtime foundation and a local game resource scanner. It does **not** load or execute Skyrim, implement Horizon OS or NVN, or translate game code. No game binaries, assets, firmware or keys are included. Use only legally obtained game data where permitted.
+This version builds a native iOS diagnostic shell, portable C++ runtime foundation, local game resource scanner and an NSO structural parser with analysis-only segment loading. It does **not** load or execute Skyrim, implement Horizon OS or NVN, or translate game code. No game binaries, assets, firmware or keys are included. Use only legally obtained game data where permitted.
 
 ## Build
 Host tests:
@@ -28,5 +28,8 @@ Use already accessible, lawfully obtained extracted resources only. On a signed 
 ```
 Windows multi-config builds may place the executable in build/Release. Exit code 0 indicates a candidate resource layout, 1 means missing/incomplete data, 2 means invocation or unexpected error. The scanner records relative paths and sizes, skips links and protected container/key/executable formats, and bounds traversal. Candidate detection uses nonempty Skyrim.esm and at least one BSA file, independent of nesting and ASCII filename case. These are preliminary heuristics, not proof of Switch edition, authenticity, archive integrity or compatibility. Actual Switch resource layout still needs validation. No extraction, decryption, content loading or executable launch is implemented.
 
+## NSO module inspection
+After a host build, run `./build/nso_inspect /path/to/accessible/module` (Windows: build/Release/nso_inspect.exe for multi-config builds). The tool reads the header and validates segment ranges without executing or extracting any protected content. Extensionless modules are accepted if structurally valid. The C++ API can construct a non-executable byte image from a supplied NSO byte buffer, including raw LZ4 segments and zero-filled BSS. See docs/NSO.md for limitations. The iOS runtime links the library; module inspection UI is not implemented yet.
+
 ## Next milestone
-0.3.0 — NSO Module Loader: safe metadata parsing of lawfully accessible unencrypted modules; synthetic fixtures first.
+0.4.0 — ARM64 Static Recompilation: instruction decoding and synthetic translation tests before attempting actual game code.

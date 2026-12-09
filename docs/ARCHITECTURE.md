@@ -2,7 +2,7 @@
 
 - Foundation: portable C++17 lifecycle and native UIKit diagnostics.
 - Data: implemented bounded local directory scanning, candidate resource detection and JSON inventory. File names and sizes are not format/integrity validation or runtime mounting. Actual Switch resource fixtures and device import testing remain pending.
-- Modules: parse accessible NSO metadata with bounds checks; no game execution at this stage.
+- Modules: implemented NSO0 header/segment checks, bounded analysis-only buffer construction, raw LZ4 decoding and zero-filled BSS. Hash validation, relocations, dynamic linking and actual game module testing remain pending. No executable mapping.
 - CPU: research static ARM64 adaptation, relocations and ABI boundaries. Shared ISA alone does not establish compatibility.
 - OS: implement required service semantics only after observing legitimate test cases.
 - Graphics: translate required graphics semantics to Metal; no assumption of shader or GPU compatibility.
