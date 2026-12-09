@@ -14,7 +14,7 @@ NSString *errorText(NSError *error, NSString *fallback) {
 // This backend intentionally supports a single synthetic RGBA8 render target.
 // All commands must pass the portable graphics validator first.
 bool render(id<MTLDevice> gpu, const Device& model, const CommandList& list,
-            Handle target, std::vector<std::uint8_t>& pixels, NSString **diagnostic) {
+            port::graphics::Handle target, std::vector<std::uint8_t>& pixels, NSString **diagnostic) {
     Queue validator;
     auto submission=validator.submit(model,list);
     const auto* surface=model.get(target);
@@ -99,7 +99,7 @@ UIImage *RunMetalFixture(NSString **diagnostic) {
         try {
             id<MTLDevice> gpu=MTLCreateSystemDefaultDevice();
             if(!gpu){*diagnostic=@"Metal device unavailable";return nil;}
-            Device model;Handle target=0,vertices=0;
+            Device model;port::graphics::Handle target=0,vertices=0;
             constexpr std::uint32_t w=64,h=64;
             const std::array<float,6> triangle{-0.5f,-0.5f,0.5f,-0.5f,0.0f,0.5f};
             CommandList list;

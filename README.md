@@ -2,7 +2,7 @@
 
 Experimental compatibility-layer project targeting the Nintendo Switch edition of Skyrim on iOS. Independent of the PC-edition project.
 
-## 0.8.0 — Metal Rendering (synthetic fixture)
+## 0.9.0 — Audio & Cinematics (prototype)
 
 This version builds a native iOS diagnostic shell, portable C++ runtime foundation, local game resource scanner and an NSO structural parser with analysis-only segment loading. It does **not** load or execute Skyrim or implement full Horizon OS or NVN. It includes synthetic kernel and backend-neutral graphics models. A limited A64-to-C++ translator handles synthetic instruction regions. No game binaries, assets, firmware or keys are included. Use only legally obtained game data where permitted.
 
@@ -50,5 +50,10 @@ A portable resource manager provides bounded CPU-backed buffers and RGBA8 textur
 ## Metal test
 On a signed iOS device, Run Metal GPU test creates Metal resources and an original MSL shader, executes the validated synthetic render pass, reads back a 64x64 image, checks red triangle and blue background pixels, and shows the actual readback image. The test saves metal-report.json in Documents. A successful CI compile does not prove GPU execution. See docs/METAL.md.
 
+## Audio and video
+Play audio test generates a quiet original 250 ms PCM tone, wraps it as WAV and plays it through AVAudioPlayer. The volume slider and stop button control the test. Host tests validate WAV headers, sample bounds and stereo encoding. For video, put your own accessible test.mp4 or test.mov in Files > On My iPhone > Skyrim Switch iOS > Media. Check and play local video verifies first-frame decode with AVAssetReader and opens AVPlayerViewController. No video is bundled. Supported formats depend on iOS; this is not Bink, Switch audio or game cinematic compatibility. Actual playback needs a device test.
+
+This update also fixes the 0.8.0 iOS compilation failure caused by the Apple SDK Handle name collision.
+
 ## Next milestone
-0.9.0 — Audio & Cinematics: native audio and media fixtures. Real NVN shader translation and game rendering remain open.
+0.10.0 — Mobile Touch Controls: input state model and native touch controls. Actual engine integration is still pending.

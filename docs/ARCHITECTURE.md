@@ -6,6 +6,7 @@
 - CPU: experimental A64 decoder, basic-block leaders and C++ source emission for a bounded integer/control-flow subset. Host build compiles a generated synthetic test; iOS build uses the same host-generated C++ in a native static library. Device validation is pending. Real game translation, memory, relocations and ABI boundaries remain pending.
 - OS: initial standalone heap/page permissions, event handle table and SVC-style dispatch model with synthetic tests. Real ABI, translated-code integration, threading, synchronization scheduling and IPC remain pending.
 - Graphics: portable CPU-backed resources and checked render-pass commands feed a limited iOS Metal backend for a synthetic RGBA8 triangle. Actual GPU results require device testing. Real NVN ABI, shader translation and game graphics remain pending.
+- Audio/media: bounded PCM/WAV fixture, AVAudioPlayer controls and local video first-frame decode/playback. Actual device and game media format validation remain pending.
 - Boot: require genuine engine initialization on a device before reporting success.
 - Gameplay: require rendered playable scenes, controls, audio, saves and repeatable tests.
 
