@@ -231,7 +231,8 @@ bool readModule(const std::filesystem::path& path,nso::Bytes& bytes){
     std::ifstream in(path,std::ios::binary);
     return bool(in.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(size)));
 }
-void planAndLink(Inventory& out,const Reader& reader){
+void planAndLink(Inventory& out,const Reader& reader,LinkedImages* images=nullptr){
+    std::uint64_t retained=0;
     std::sort(out.modules.begin(),out.modules.end(),[](auto& a,auto& b){return a.name<b.name;});
     std::uint64_t next=0x40000000;
     constexpr std::uint64_t limit=0x140000000ull, align=0x10000;
@@ -277,12 +278,17 @@ void planAndLink(Inventory& out,const Reader& reader){
         }
         nso::Bytes bytes;
         if(!reader(m.name,bytes)){out.complete=false;out.modules[i].detail="Could not reread module for linking";continue;}
-        auto linked=inspect(bytes,nullptr,&context);
+        nso::Bytes image;
+        if(images&&m.imageBytes>16ull*1024*1024-retained){out.complete=false;continue;}
+        auto linked=inspect(bytes,images?&image:nullptr,&context);
         linked.name=m.name;linked.missingDependencies=std::move(missing);
         if(linked.imageBytes!=m.imageBytes||linked.soname!=m.soname||linked.needed!=m.needed||
             linked.symbolCount!=m.symbolCount||linked.exports.size()!=m.exports.size()||
             !std::equal(linked.exports.begin(),linked.exports.end(),m.exports.begin(),[](const Export& a,const Export& b){return a.name==b.name&&a.offset==b.offset;})){
             out.complete=false;out.modules[i].detail="Module metadata changed between passes";continue;
+        }
+        if(images&&linked.relocationValid&&!image.empty()){
+            retained+=image.size();images->emplace(m.name,std::move(image));
         }
         out.modules[i]=std::move(linked);
     }
@@ -291,7 +297,8 @@ void planAndLink(Inventory& out,const Reader& reader){
         for(auto& n:m.needed)if(!providers.count(n)||providers[n].size()!=1)m.missingDependencies.push_back(n);
 }
 }
-Inventory linkModules(const std::vector<NamedModule>& modules){
+Inventory linkModules(const std::vector<NamedModule>& modules,LinkedImages* images){
+    if(images)images->clear();
     Inventory out;out.rootValid=true;out.complete=true;
     std::set<std::string> names;
     if(modules.size()>32){out.complete=false;return out;}
@@ -303,7 +310,8 @@ Inventory linkModules(const std::vector<NamedModule>& modules){
     }
     planAndLink(out,[&](const std::string& n,nso::Bytes& b){
         for(const auto& m:modules)if(m.name==n){b=m.file;return true;}return false;
-    });
+    },images);
+    if(images&&!out.complete)images->clear();
     return out;
 }
 Inventory scan(const std::filesystem::path& root){

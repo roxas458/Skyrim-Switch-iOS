@@ -37,7 +37,9 @@ std::string json(const Inventory& inventory);
 nso::Bytes fixture();
 nso::Bytes relocationFixture();
 struct NamedModule { std::string name; nso::Bytes file; };
-Inventory linkModules(const std::vector<NamedModule>& modules);
+// Optional retained images are bounded, non-executable analysis buffers.
+using LinkedImages=std::map<std::string,nso::Bytes>;
+Inventory linkModules(const std::vector<NamedModule>& modules, LinkedImages* images=nullptr);
 std::vector<NamedModule> linkerFixture();
 std::vector<NamedModule> startupFixture();
 }

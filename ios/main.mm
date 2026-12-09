@@ -13,6 +13,7 @@
 #import "input_screen.hpp"
 #include "port/integration.hpp"
 #include "port/boot.hpp"
+#include "port/startup_execution.hpp"
 
 @interface PortDelegate : UIResponder <UIApplicationDelegate, AVAudioPlayerDelegate>
 @property(nonatomic, strong) UIWindow *window;
@@ -24,6 +25,8 @@
     UIButton *_engineButton;
     UILabel *_bootStatus;
     UIButton *_bootButton;
+    UILabel *_rtldStatus;
+    UIButton *_rtldButton;
     UIButton *_scanButton;
     UILabel *_fixtureStatus;
     UILabel *_horizonStatus;
@@ -128,7 +131,12 @@
     [_bootButton addTarget:self action:@selector(inspectBoot) forControlEvents:UIControlEventTouchUpInside];
     NSURL *bootDocs=[[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
     if(bootDocs)[[NSFileManager defaultManager] createDirectoryAtURL:[bootDocs URLByAppendingPathComponent:@"Modules" isDirectory:YES] withIntermediateDirectories:YES attributes:nil error:nil];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, status, _bootStatus, _bootButton, _engineStatus, _engineButton, inputButton, _fixtureStatus, fixtureButton, _horizonStatus, horizonButton, _graphicsStatus, graphicsButton, _metalStatus, _metalPreview, _metalButton, _audioStatus, audioButton, _volume, stopButton, _mediaStatus, _mediaButton, _dataStatus, _scanButton]];
+    _rtldStatus=[UILabel new];_rtldStatus.numberOfLines=0;_rtldStatus.textAlignment=NSTextAlignmentCenter;
+    _rtldStatus.text=@"Synthetic RTLD execution: not tested";
+    _rtldButton=[UIButton buttonWithType:UIButtonTypeSystem];
+    [_rtldButton setTitle:@"Run synthetic RTLD test" forState:UIControlStateNormal];
+    [_rtldButton addTarget:self action:@selector(runRTLD) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, status, _rtldStatus, _rtldButton, _bootStatus, _bootButton, _engineStatus, _engineButton, inputButton, _fixtureStatus, fixtureButton, _horizonStatus, horizonButton, _graphicsStatus, graphicsButton, _metalStatus, _metalPreview, _metalButton, _audioStatus, audioButton, _volume, stopButton, _mediaStatus, _mediaButton, _dataStatus, _scanButton]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 20;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -156,6 +164,25 @@
     [self runMetal];
     [self scanData];
     return YES;
+}
+- (void)runRTLD {
+    _rtldButton.enabled=NO;
+    _rtldStatus.text=@"Running synthetic startup…";
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
+        @autoreleasepool {
+            NSString *message=@"Synthetic RTLD test failed";BOOL passed=NO;
+            try {
+                auto result=port::startup_execution::run();
+                auto report=port::startup_execution::json(result);
+                NSURL *docs=[[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+                NSData *bytes=[NSData dataWithBytes:report.data() length:report.size()];
+                BOOL saved=docs&&[bytes writeToURL:[docs URLByAppendingPathComponent:@"rtld-report.json"] atomically:YES];
+                passed=result.passed();
+                message=[NSString stringWithFormat:@"Synthetic RTLD: %@\nConstructors: %lu · X0=%llu\nNo game boot\n%@",passed?@"PASS":@"FAIL",(unsigned long)result.constructorsReturned,(unsigned long long)result.x0,saved?@"Report saved":@"Report not saved"];
+            }catch(...){}
+            dispatch_async(dispatch_get_main_queue(), ^{self->_rtldStatus.text=message;self->_rtldStatus.textColor=passed?UIColor.systemGreenColor:UIColor.systemRedColor;self->_rtldButton.enabled=YES;});
+        }
+    });
 }
 - (void)inspectBoot {
     _bootButton.enabled=NO;_bootStatus.text=@"Inspecting module metadata…";
