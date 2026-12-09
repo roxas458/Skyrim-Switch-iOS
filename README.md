@@ -2,7 +2,7 @@
 
 Experimental compatibility-layer project targeting the Nintendo Switch edition of Skyrim on iOS. Independent of the PC-edition project.
 
-## 0.9.0 — Audio & Cinematics (prototype)
+## 0.10.0 — Mobile Touch Controls (prototype)
 
 This version builds a native iOS diagnostic shell, portable C++ runtime foundation, local game resource scanner and an NSO structural parser with analysis-only segment loading. It does **not** load or execute Skyrim or implement full Horizon OS or NVN. It includes synthetic kernel and backend-neutral graphics models. A limited A64-to-C++ translator handles synthetic instruction regions. No game binaries, assets, firmware or keys are included. Use only legally obtained game data where permitted.
 
@@ -55,5 +55,8 @@ Play audio test generates a quiet original 250 ms PCM tone, wraps it as WAV and 
 
 This update also fixes the 0.8.0 iOS compilation failure caused by the Apple SDK Handle name collision.
 
+## Mobile input test
+Open mobile input test to use independent touch movement and camera pads, action buttons, adjustable persistent swipe sensitivity, and an extended-profile controller via Apple's GameController framework. The diagnostic display shows normalized movement, synthetic camera angles, held and edge masks and controller name. Host tests validate dead zones, source arbitration, edge tracking and reset behavior. This is not a game control overlay yet; physical multitouch and controller behavior require device testing.
+
 ## Next milestone
-0.10.0 — Mobile Touch Controls: input state model and native touch controls. Actual engine integration is still pending.
+0.11.0 — Creation Engine Integration: begin a unified runtime integration harness and identify the remaining requirements for genuine game module execution.

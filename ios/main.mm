@@ -10,6 +10,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import <CoreMedia/CoreMedia.h>
 #include "port/audio.hpp"
+#import "input_screen.hpp"
 
 @interface PortDelegate : UIResponder <UIApplicationDelegate, AVAudioPlayerDelegate>
 @property(nonatomic, strong) UIWindow *window;
@@ -106,7 +107,10 @@
     NSURL *mediaDocs = [[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
     NSURL *mediaDir = [mediaDocs URLByAppendingPathComponent:@"Media" isDirectory:YES];
     if(mediaDir) [[NSFileManager defaultManager] createDirectoryAtURL:mediaDir withIntermediateDirectories:YES attributes:nil error:nil];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, status, _fixtureStatus, fixtureButton, _horizonStatus, horizonButton, _graphicsStatus, graphicsButton, _metalStatus, _metalPreview, _metalButton, _audioStatus, audioButton, _volume, stopButton, _mediaStatus, _mediaButton, _dataStatus, _scanButton]];
+    UIButton *inputButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [inputButton setTitle:@"Open mobile input test" forState:UIControlStateNormal];
+    [inputButton addTarget:self action:@selector(openInput) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, status, inputButton, _fixtureStatus, fixtureButton, _horizonStatus, horizonButton, _graphicsStatus, graphicsButton, _metalStatus, _metalPreview, _metalButton, _audioStatus, audioButton, _volume, stopButton, _mediaStatus, _mediaButton, _dataStatus, _scanButton]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 20;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -134,6 +138,10 @@
     [self runMetal];
     [self scanData];
     return YES;
+}
+- (void)openInput {
+    if(!self.window.rootViewController.presentedViewController)
+        [self.window.rootViewController presentViewController:MakeInputScreen() animated:YES completion:nil];
 }
 - (void)updateVolume { _audioPlayer.volume = _volume.value; }
 - (void)stopAudio {
