@@ -41,6 +41,45 @@ std::vector<boot::NamedModule> fixture(FixtureMode mode){
     if(mode==FixtureMode::badReturn)put(rtld.file,0x13c,0xd65f0000); // RET X0
     if(mode==FixtureMode::stackMismatch)put(rtld.file,0x138,0xd10043ff); // SUB SP,SP,16
     if(mode==FixtureMode::unresolved)f.erase(f.begin()+1);
+    const bool nested=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber;
+    if(nested){
+        // The rtld fixture imports the SDK function through a relocated DATA slot.
+        // Set DT_NEEDED rather than SONAME; the original linker fixture has
+        // a single global symbol and the third RELA entry can bind it.
+        const char dep[]="libfixture.so";
+        std::fill(rtld.file.begin()+0x140,rtld.file.begin()+0x160,0);
+        for(unsigned i=0;i<sizeof(dep);++i)rtld.file[0x141+i]=dep[i];
+        put(rtld.file,0x160,1,8);
+        put(rtld.file,0x260+48+6,0,2);put(rtld.file,0x260+48+8,0,8);
+        put(rtld.file,0x390+8,(2ull<<32)|1025,8);
+        // SDK export now points to executable TEXT rather than DATA.
+        put(f[1].file,0x260+48+8,0x34,8);
+        auto expand=[](Bytes& file){
+            file.insert(file.begin()+0x140,0x80,0);
+            put(file,0x18,0xc0);put(file,0x60,0xc0);
+            put(file,0x20,0x1c0);put(file,0x30,0x1e0);
+        };
+        expand(rtld.file);expand(f[1].file);
+        // rtld is the second sorted module: base 0x40010000.
+        const std::uint32_t entry[]={
+            0xd10083ff,0xf90003fe,0xf90007f3,0xf94013e0,
+            0xd2800009u|(0x22f0u<<5),0xf2a00009u|(0x4001u<<5),
+            0xf9400129,0xd63f0120,0xd28000b3,0xf94007f3,
+            0xf94003fe,0x910083ff,0xd65f03c0
+        };
+        for(unsigned i=0;i<sizeof(entry)/sizeof(entry[0]);++i)put(rtld.file,0x134+i*4,entry[i]);
+        // SDK function saves LR on its own frame, calls a leaf, then returns.
+        const std::uint32_t fn[]={0xd10043ff,0xf90003fe,0x94000005,0xf94003fe,0x910043ff,0xd65f03c0};
+        for(unsigned i=0;i<6;++i)put(f[1].file,0x134+i*4,fn[i]);
+        // A register-indirect tail branch inside SDK to its leaf body.
+        put(f[1].file,0x150,0xd280000au|(0x60u<<5));
+        put(f[1].file,0x154,0xf2a0000au|(0x4002u<<5));
+        put(f[1].file,0x158,0xd61f0140);
+        put(f[1].file,0x160,0x91000400);put(f[1].file,0x164,0xd65f03c0);
+        if(mode==FixtureMode::invalidTarget)put(rtld.file,0x14c,0xd2800009); // BLR X9=0
+        if(mode==FixtureMode::recursion)put(f[1].file,0x150,0x94000000);
+        if(mode==FixtureMode::clobber)put(f[1].file,0x160,0xd28000f3);
+    }
     f.push_back(std::move(rtld));return f;
 }
 struct Region {
@@ -54,11 +93,12 @@ const char* stopName(Stop s){
     case Stop::invalidPC:return "invalid_pc";case Stop::unsupported:return "unsupported_instruction";
     case Stop::memoryFault:return "memory_fault";case Stop::syscallFault:return "syscall_fault";
     case Stop::budget:return "budget_exhausted";case Stop::badReturn:return "bad_return";
-    case Stop::stackMismatch:return "stack_mismatch";}return "unknown";
+    case Stop::stackMismatch:return "stack_mismatch";case Stop::callDepth:return "call_depth_limit";case Stop::registerMismatch:return "callee_saved_register_mismatch";}return "unknown";
 }
 }
 Report run(std::uint64_t budget,FixtureMode mode){
     Report r;
+    r.guestFixture=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber;
     auto modules=fixture(mode);boot::LinkedImages images;
     auto inventory=boot::linkModules(modules,&images);auto plan=startup::plan(inventory);
     if(!plan.ready||!plan.rtldPresent||images.size()!=modules.size())return r;
@@ -73,6 +113,7 @@ Report run(std::uint64_t budget,FixtureMode mode){
         regions.push_back({m.name,m.plannedBase,h.header,std::move(img->second)});
     }
     auto regs=plan.x;auto sp=plan.sp;
+    if(r.guestFixture)regs[19]=0x1234;
     horizon::Kernel kernel;
     constexpr std::uint64_t sentinel=0xfffffffffffffff0ull;
     budget=std::min<std::uint64_t>(budget,100000);
@@ -101,18 +142,29 @@ Report run(std::uint64_t budget,FixtureMode mode){
     auto call=[&](const std::string& module,std::uint64_t pc,const char* phase){
         auto region=std::find_if(regions.begin(),regions.end(),[&](auto& v){return v.name==module;});
         if(region==regions.end())return Stop::invalidPC;
-        auto t=region->header.segments[0];auto start=region->base+t.memoryOffset;
-        auto originalSP=sp;regs[30]=sentinel;
+        struct Frame {std::uint64_t ret,sp;std::array<std::uint64_t,11> saved;};
+        auto frame=[&](std::uint64_t ret){
+            Frame f{};f.ret=ret;f.sp=sp;std::copy_n(regs.begin()+19,11,f.saved.begin());return f;
+        };
+        std::vector<Frame> frames{frame(sentinel)};
+        regs[30]=sentinel;
+        std::string previousModule;
         auto read=[&](unsigned idx,bool stack){return idx==31?(stack?sp:0):regs[idx];};
         auto write=[&](unsigned idx,std::uint64_t value,bool wide,bool stack){
             if(!wide)value=static_cast<std::uint32_t>(value);
             if(idx==31){if(stack)sp=value;}else regs[idx]=value;
         };
         while(r.steps<budget){
-            if(pc%4||!contains(start,t.memorySize,pc,4))return Stop::invalidPC;
+            region=std::find_if(regions.begin(),regions.end(),[&](const auto& v){
+                auto t=v.header.segments[0];return contains(v.base+t.memoryOffset,t.memorySize,pc,4);
+            });
+            if(pc%4||region==regions.end())return Stop::invalidPC;
+            if(previousModule.empty()&&region->name!=module)return Stop::invalidPC;
+            if(!previousModule.empty()&&previousModule!=region->name)++r.moduleTransitions;
+            previousModule=region->name;
             auto offset=pc-region->base;std::uint32_t word=0;
             for(unsigned i=0;i<4;++i)word|=std::uint32_t(region->image[offset+i])<<(i*8);
-            if(r.trace.size()<256)r.trace.push_back({phase,module,pc,word});
+            if(r.trace.size()<256)r.trace.push_back({phase,region->name,pc,word});
             ++r.steps;
             auto d=a64::decode(word);auto next=pc+4;using a64::Op;
             switch(d.op){
@@ -123,6 +175,14 @@ Report run(std::uint64_t budget,FixtureMode mode){
             case Op::add:write(d.rd,read(d.rn,true)+d.immediate,d.wide,true);break;
             case Op::sub:write(d.rd,read(d.rn,true)-d.immediate,d.wide,true);break;
             case Op::b:next=static_cast<std::uint64_t>(static_cast<std::int64_t>(pc)+d.displacement);break;
+            case Op::bl:case Op::blr:{
+                if(frames.size()>=65)return Stop::callDepth;
+                if(sp%16||!contains(plan.stackBase,plan.stack.size(),sp,0))return Stop::stackMismatch;
+                auto target=d.op==Op::bl?static_cast<std::uint64_t>(static_cast<std::int64_t>(pc)+d.displacement):read(d.rn,false);
+                frames.push_back(frame(next));regs[30]=next;next=target;
+                ++r.calls;r.maxDepth=std::max(r.maxDepth,frames.size()-1);break;
+            }
+            case Op::br:next=read(d.rn,false);break;
             case Op::cbz:case Op::cbnz:{
                 auto v=read(d.rd,false);if(!d.wide)v=static_cast<std::uint32_t>(v);
                 if((d.op==Op::cbz&&!v)||(d.op==Op::cbnz&&v))next=static_cast<std::uint64_t>(static_cast<std::int64_t>(pc)+d.displacement);
@@ -143,9 +203,14 @@ Report run(std::uint64_t budget,FixtureMode mode){
                 if(status!=horizon::Result::success)return Stop::syscallFault;
                 break;
             }
-            case Op::ret:
-                if(read(d.rn,false)!=sentinel)return Stop::badReturn;
-                return sp==originalSP?Stop::returned:Stop::stackMismatch;
+            case Op::ret:{
+                const auto f=frames.back();
+                if(read(d.rn,false)!=f.ret)return Stop::badReturn;
+                if(sp!=f.sp)return Stop::stackMismatch;
+                if(!std::equal(f.saved.begin(),f.saved.end(),regs.begin()+19))return Stop::registerMismatch;
+                if(frames.size()==1)return Stop::returned;
+                frames.pop_back();next=f.ret;break;
+            }
             default:return Stop::unsupported;
             }
             pc=next;
@@ -166,6 +231,7 @@ std::string json(const Report& r){
     std::ostringstream s;s<<std::boolalpha<<"{\n\"passed\":"<<r.passed()<<",\n\"synthetic_plan_ready\":"<<r.planReady
        <<",\n\"synthetic_entry_returned\":"<<r.entryExecuted<<",\n\"stop\":\""<<stopName(r.stop)
        <<"\",\n\"constructors_returned\":"<<r.constructorsReturned<<",\n\"steps\":"<<r.steps
+       <<",\n\"calls\":"<<r.calls<<",\n\"max_call_depth\":"<<r.maxDepth<<",\n\"module_transitions\":"<<r.moduleTransitions
        <<",\n\"x0\":"<<r.x0<<",\n\"stack_value\":"<<r.stackValue<<",\n\"game_booted\":false,\n\"trace\":[";
     bool first=true;for(const auto& t:r.trace){if(!first)s<<',';first=false;s<<"\n{\"phase\":\""<<t.phase<<"\",\"module\":\""<<t.module<<"\",\"pc\":"<<t.pc<<",\"word\":"<<t.word<<"}";}
     s<<"\n]}\n";return s.str();

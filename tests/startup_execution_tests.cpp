@@ -2,7 +2,7 @@
 #include "port/boot.hpp"
 using namespace port::startup_execution;
 int main(){
-    auto r=run();if(!r.passed()||r.steps!=19||r.trace.size()!=19)return 1;
+    auto r=run(256,FixtureMode::normal);if(!r.passed()||r.steps!=19||r.trace.size()!=19)return 1;
     if(r.trace[0].module!="sdk"||r.trace[8].module!="main"||r.trace[16].module!="rtld"||r.trace[16].phase!="entry")return 2;
     if(run(0).stop!=Stop::budget||run(5).constructorsReturned!=1)return 3;
     if(run(256,FixtureMode::invalidOpcode).stop!=Stop::unsupported)return 4;

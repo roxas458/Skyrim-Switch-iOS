@@ -25,8 +25,8 @@ Instruction decode(std::uint32_t w) noexcept {
     } else if((w&0x3f800000u)==0x11000000u) {
         d.op=(w&(1u<<30))?Op::sub:Op::add;
         d.immediate=std::uint64_t((w>>10)&0xfff)<<((w&(1u<<22))?12:0);
-    } else if((w&0xfc000000u)==0x14000000u) {
-        d.op=Op::b; d.displacement=sign(w&0x03ffffffu,26)*4;
+    } else if((w&0x7c000000u)==0x14000000u) {
+        d.op=(w>>31)?Op::bl:Op::b; d.displacement=sign(w&0x03ffffffu,26)*4;
     } else if((w&0x7e000000u)==0x34000000u) {
         d.op=(w&(1u<<24))?Op::cbnz:Op::cbz;
         d.displacement=sign((w>>5)&0x7ffffu,19)*4;
@@ -35,6 +35,8 @@ Instruction decode(std::uint32_t w) noexcept {
     } else if((w&0xbfc00000u)==0xb9000000u || (w&0xbfc00000u)==0xb9400000u) {
         d.op=(w&(1u<<22))?Op::ldr:Op::str;
         d.immediate=std::uint64_t((w>>10)&0xfff)*(d.wide?8:4);
+    } else if(((w&0xfffffc1fu)==0xd61f0000u||(w&0xfffffc1fu)==0xd63f0000u)&&d.rn!=31) {
+        d.op=(w&(1u<<21))?Op::blr:Op::br;
     } else if((w&0xfffffc1fu)==0xd65f0000u && d.rn!=31) d.op=Op::ret;
     return d;
 }
@@ -46,7 +48,7 @@ Translation translate(const std::vector<std::uint32_t>& words) {
     auto target=[](std::size_t i,const Instruction& d){return std::int64_t(i)+d.displacement/4;};
     for(std::size_t i=0;i<words.size();++i) {
         auto d=decode(words[i]); decoded.push_back(d);
-        if(d.op==Op::unsupported||d.op==Op::svc||d.op==Op::ldr||d.op==Op::str) {t.error="Unsupported word at index "+std::to_string(i);return t;}
+        if(d.op==Op::unsupported||d.op==Op::svc||d.op==Op::ldr||d.op==Op::str||d.op==Op::bl||d.op==Op::blr||d.op==Op::br) {t.error="Unsupported word at index "+std::to_string(i);return t;}
         if(d.op==Op::b||d.op==Op::cbz||d.op==Op::cbnz) {
             auto j=target(i,d);
             if(j<0||j>=static_cast<std::int64_t>(words.size())) {t.error="Branch outside translation region at index "+std::to_string(i);return t;}

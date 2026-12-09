@@ -2,7 +2,7 @@
 
 Experimental compatibility-layer project targeting the Nintendo Switch edition of Skyrim on iOS. Independent of the PC-edition project.
 
-## 0.12.4 — Synthetic RTLD Startup Execution
+## 0.12.5 — Guest Process Execution (synthetic)
 
 This version builds a native iOS diagnostic shell, portable C++ runtime foundation, local game resource scanner and an NSO structural parser with analysis-only segment loading. It does **not** load or execute Skyrim or implement full Horizon OS or NVN. It includes synthetic kernel and backend-neutral graphics models. A limited A64-to-C++ translator handles synthetic instruction regions. No game binaries, assets, firmware or keys are included. Use only legally obtained game data where permitted.
 
@@ -68,7 +68,7 @@ Run ./build/boot_probe for original synthetic linked modules and startup plannin
 The report now checks DT_INIT and relocated DT_INIT_ARRAY addresses against module TEXT, detects unsupported preinit arrays, orders constructors dependency-first, and rejects incomplete or unresolved plans. A successful synthetic plan models a zero-filled stack, TLS placeholder and register state, preferring the RTLD entry candidate when present. No constructors or entry points are executed; real Horizon TLS and startup ABI are not implemented.
 
 ## Synthetic startup execution
-Run ./build/rtld_probe or tap Run synthetic RTLD test in the iOS app. Project-owned main/sdk/rtld fixtures are linked into bounded non-executable byte images; the runner uses the startup plan, checked guest memory and shared A64 decoder to interpret four constructor calls and a test RTLD entry. Expected X0=42, stack value=41, 19 instructions. The JSON report records instruction trace, failures and game_booted=false. Imported modules remain static-analysis only. Real RTLD, TLS, ABI and Creation Engine are not implemented.
+Run ./build/rtld_probe or tap Run synthetic RTLD test in the iOS app. Project-owned main/sdk/rtld fixtures are linked into bounded non-executable byte images; the runner uses the startup plan, checked guest memory and shared A64 decoder to interpret four constructor calls and a test RTLD entry. Expected X0=42, stack value=41. The default fixture now makes two nested calls across rtld/sdk via a relocated DATA slot, with a register-indirect branch; expected 40 instructions, depth two and two module transitions. The prior 19-instruction fixture remains a regression test. The JSON report records instruction trace, failures and game_booted=false. Imported modules remain static-analysis only. Real RTLD, TLS, ABI and Creation Engine are not implemented.
 
 ## Next milestone
-0.12.5 — Guest Process Execution: extend bounded call/return, stack and control-flow semantics for synthetic code. Actual game metadata is still needed. Gameplay milestones remain gated on genuine boot.
+0.12.6 — ARM64 Execution Expansion: add condition flags, conditional branches and paired stack load/store operations for synthetic code. Actual game metadata is still needed. Gameplay milestones remain gated on genuine boot.
