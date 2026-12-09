@@ -20,7 +20,7 @@ int main(){
     if(bitfieldValue(0,UINT64_MAX,true,2,0,63)!=UINT64_MAX||bitfieldValue(0,0xffffffff,false,2,0,31)!=0xffffffff)return 15;
     if(decode(0x9a9f00c0).op!=Op::select||decode(0x9a9f00c0).condition!=0)return 16;
     if(translate({0x8b1f0002})||translate({0xd3400c8e})||decode(0x13400000).op!=Op::unsupported)return 17;
-    auto r=run();if(!r.passed()||!r.integerVerified||r.steps!=59||r.integerOps!=14||r.bitfieldOps!=3||r.divideOps!=2||r.selectOps!=1)return 18;
+    auto r=run(256,FixtureMode::integer);if(!r.passed()||!r.integerVerified||r.steps!=59||r.integerOps!=14||r.bitfieldOps!=3||r.divideOps!=2||r.selectOps!=1)return 18;
     auto bad=run(256,FixtureMode::integerFailure);if(bad.passed()||bad.stop!=Stop::returned||bad.x0!=1)return 19;
     if(json(r).find("\"integer_verified\":true")==std::string::npos)return 20;
     return 0;

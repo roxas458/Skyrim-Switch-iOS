@@ -41,7 +41,7 @@ std::vector<boot::NamedModule> fixture(FixtureMode mode){
     if(mode==FixtureMode::badReturn)put(rtld.file,0x13c,0xd65f0000); // RET X0
     if(mode==FixtureMode::stackMismatch)put(rtld.file,0x138,0xd10043ff); // SUB SP,SP,16
     if(mode==FixtureMode::unresolved)f.erase(f.begin()+1);
-    const bool nested=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber||mode==FixtureMode::expanded||mode==FixtureMode::flagFailure||mode==FixtureMode::addressing||mode==FixtureMode::badDataAddress||mode==FixtureMode::badLiteral||mode==FixtureMode::integer||mode==FixtureMode::integerFailure;
+    const bool nested=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber||mode==FixtureMode::expanded||mode==FixtureMode::flagFailure||mode==FixtureMode::addressing||mode==FixtureMode::badDataAddress||mode==FixtureMode::badLiteral||mode==FixtureMode::integer||mode==FixtureMode::integerFailure||mode==FixtureMode::logicalExtended||mode==FixtureMode::logicalFailure;
     if(nested){
         // The rtld fixture imports the SDK function through a relocated DATA slot.
         // Set DT_NEEDED rather than SONAME; the original linker fixture has
@@ -121,6 +121,13 @@ std::vector<boot::NamedModule> fixture(FixtureMode mode){
             for(unsigned i=0;i<sizeof(leaf)/sizeof(leaf[0]);++i)put(f[1].file,0x160+i*4,leaf[i]);
             if(mode==FixtureMode::integerFailure)put(f[1].file,0x1a4,0xf100a8df);
         }
+        if(mode==FixtureMode::logicalExtended||mode==FixtureMode::logicalFailure){
+            // Original fixture: bit masks, conditional select variants, extensions,
+            // and bit-test branches. The zero-result path detects a wrong condition.
+            const std::uint32_t leaf[]={0x92400c02u,0xb2781fe3u,0xd2781c64u,0xf240001fu,0x9a8207e5u,0xda8203e6u,0xda8207e7u,0x8b268008u,0x8b260009u,0xcb26012au,0x8b23240bu,0xeb20415fu,0x36000040u,0x37000040u,0xd2800000u,0x91000400u,0xd65f03c0u};
+            for(unsigned i=0;i<sizeof(leaf)/sizeof(leaf[0]);++i)put(f[1].file,0x160+i*4,leaf[i]);
+            if(mode==FixtureMode::logicalFailure)put(f[1].file,0x190,0x36080040u);
+        }
     }
     f.push_back(std::move(rtld));return f;
 }
@@ -140,9 +147,10 @@ const char* stopName(Stop s){
 }
 Report run(std::uint64_t budget,FixtureMode mode){
     Report r;
-    r.guestFixture=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber||mode==FixtureMode::expanded||mode==FixtureMode::flagFailure||mode==FixtureMode::addressing||mode==FixtureMode::badDataAddress||mode==FixtureMode::badLiteral||mode==FixtureMode::integer||mode==FixtureMode::integerFailure;
+    r.guestFixture=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber||mode==FixtureMode::expanded||mode==FixtureMode::flagFailure||mode==FixtureMode::addressing||mode==FixtureMode::badDataAddress||mode==FixtureMode::badLiteral||mode==FixtureMode::integer||mode==FixtureMode::integerFailure||mode==FixtureMode::logicalExtended||mode==FixtureMode::logicalFailure;
     r.dataFixture=mode==FixtureMode::addressing||mode==FixtureMode::badDataAddress||mode==FixtureMode::badLiteral;
     r.integerFixture=mode==FixtureMode::integer||mode==FixtureMode::integerFailure;
+    r.logicalFixture=mode==FixtureMode::logicalExtended||mode==FixtureMode::logicalFailure;
     auto modules=fixture(mode);boot::LinkedImages images;
     auto inventory=boot::linkModules(modules,&images);auto plan=startup::plan(inventory);
     if(!plan.ready||!plan.rtldPresent||images.size()!=modules.size())return r;
@@ -242,8 +250,24 @@ Report run(std::uint64_t budget,FixtureMode mode){
                 write(d.rd,a64::shiftValue(read(d.rn,false),read(d.rm,false),d.wide,d.kind),d.wide,false);
                 ++r.integerOps;break;
             case Op::select:
-                write(d.rd,read(a64::conditionHolds(flags,d.condition)?d.rn:d.rm,false),d.wide,false);
-                ++r.integerOps;++r.selectOps;break;
+                write(d.rd,a64::conditionalSelect(read(d.rn,false),read(d.rm,false),d.wide,d.kind,flags,d.condition),d.wide,false);
+                ++r.integerOps;++r.selectOps;++r.conditionalSelectOps;break;
+            case Op::logicalImmediate:{
+                auto result=a64::logic(read(d.rn,false),d.immediate,d.wide,d.kind,0,0);
+                if(d.kind==3){flags=result.flags;++r.flagUpdates;}
+                write(d.rd,result.value,d.wide,d.kind!=3);++r.immediateLogicOps;break;
+            }
+            case Op::extendedArithmetic:{
+                auto result=a64::arithmetic(read(d.rn,true),a64::extendRegister(read(d.rm,false),d.wide,d.mode,d.shift),d.wide,(d.kind&2)!=0);
+                if(d.kind&1){flags=result.flags;++r.flagUpdates;}
+                write(d.rd,result.value,d.wide,(d.kind&1)==0);++r.extendedOps;break;
+            }
+            case Op::testBranch:{
+                bool set=(read(d.rd,false)&(1ull<<d.immediate))!=0;
+                ++r.bitBranches;
+                if(set==(d.kind!=0)){++r.takenBitBranches;next=static_cast<std::uint64_t>(static_cast<std::int64_t>(pc)+d.displacement);}
+                break;
+            }
             case Op::logical:{
                 auto result=a64::logic(read(d.rn,false),read(d.rm,false),d.wide,d.kind,d.mode,d.shift);
                 if(d.kind==3){flags=result.flags;++r.flagUpdates;}
@@ -358,6 +382,11 @@ Report run(std::uint64_t budget,FixtureMode mode){
     r.stop=call(plan.entryModule,plan.pc,"entry");
     r.entryExecuted=r.stop==Stop::returned;
     r.x0=regs[0];memory(plan.sp,8,false,r.stackValue);
+    if(r.logicalFixture&&r.entryExecuted){
+        r.logicalVerified=regs[2]==9&&regs[3]==0xff00&&regs[4]==0&&regs[5]==10&&
+            regs[6]==UINT64_MAX-9&&regs[7]==UINT64_MAX-8&&regs[8]==31&&regs[9]==287&&
+            regs[10]==41&&regs[11]==130601&&flags.z&&flags.c&&!flags.n&&!flags.v;
+    }
     if(r.integerFixture&&r.entryExecuted){
         r.integerVerified=regs[2]==41&&regs[3]==3&&regs[4]==123&&regs[5]==126&&regs[6]==41&&regs[7]==123&&
             regs[8]==2&&regs[9]==12&&regs[10]==3&&regs[11]==UINT64_MAX-11&&regs[12]==UINT64_MAX-2&&
@@ -385,6 +414,9 @@ std::string json(const Report& r){
        <<",\n\"writebacks\":"<<r.writebacks<<",\n\"data_verified\":"<<r.dataVerified
        <<",\n\"integer_ops\":"<<r.integerOps<<",\n\"bitfield_ops\":"<<r.bitfieldOps<<",\n\"divide_ops\":"<<r.divideOps
        <<",\n\"select_ops\":"<<r.selectOps<<",\n\"integer_verified\":"<<r.integerVerified
+       <<",\n\"immediate_logic_ops\":"<<r.immediateLogicOps<<",\n\"extended_ops\":"<<r.extendedOps
+       <<",\n\"bit_branches\":"<<r.bitBranches<<",\n\"taken_bit_branches\":"<<r.takenBitBranches
+       <<",\n\"conditional_select_ops\":"<<r.conditionalSelectOps<<",\n\"logical_verified\":"<<r.logicalVerified
        <<",\n\"x0\":"<<r.x0<<",\n\"stack_value\":"<<r.stackValue<<",\n\"game_booted\":false,\n\"trace\":[";
     bool first=true;for(const auto& t:r.trace){if(!first)s<<',';first=false;s<<"\n{\"phase\":\""<<t.phase<<"\",\"module\":\""<<t.module<<"\",\"pc\":"<<t.pc<<",\"word\":"<<t.word<<"}";}
     s<<"\n]}\n";return s.str();
