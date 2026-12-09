@@ -13,3 +13,5 @@
 - Gameplay: require rendered playable scenes, controls, audio, saves and repeatable tests.
 
 A successful CI build establishes compilation only, not game compatibility. No downloaded executable code is run by the foundation.
+
+- Integer execution: shifted register ADD/SUB and flag-setting forms, MADD/MSUB, UDIV/SDIV, variable shifts, UBFM/SBFM/BFM and CSEL in the linked synthetic interpreter. No complete CPU or engine compatibility.

@@ -41,7 +41,7 @@ std::vector<boot::NamedModule> fixture(FixtureMode mode){
     if(mode==FixtureMode::badReturn)put(rtld.file,0x13c,0xd65f0000); // RET X0
     if(mode==FixtureMode::stackMismatch)put(rtld.file,0x138,0xd10043ff); // SUB SP,SP,16
     if(mode==FixtureMode::unresolved)f.erase(f.begin()+1);
-    const bool nested=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber||mode==FixtureMode::expanded||mode==FixtureMode::flagFailure||mode==FixtureMode::addressing||mode==FixtureMode::badDataAddress||mode==FixtureMode::badLiteral;
+    const bool nested=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber||mode==FixtureMode::expanded||mode==FixtureMode::flagFailure||mode==FixtureMode::addressing||mode==FixtureMode::badDataAddress||mode==FixtureMode::badLiteral||mode==FixtureMode::integer||mode==FixtureMode::integerFailure;
     if(nested){
         // The rtld fixture imports the SDK function through a relocated DATA slot.
         // Set DT_NEEDED rather than SONAME; the original linker fixture has
@@ -109,6 +109,18 @@ std::vector<boot::NamedModule> fixture(FixtureMode mode){
             if(mode==FixtureMode::badDataAddress)put(f[1].file,0x164,0x9000000c);
             if(mode==FixtureMode::badLiteral)put(f[1].file,0x198,0x18002008);
         }
+        if(mode==FixtureMode::integer||mode==FixtureMode::integerFailure){
+            // Assembled original integer fixture; x0 enters as 41.
+            const std::uint32_t leaf[]={
+                0x8b1f0002,0xd2800063,0x9b037c44,0x9b030c45,
+                0x9ac30886,0xcb0300a7,0xd2800048,0x9ac82069,
+                0x9ac8252a,0x9280016b,0x9ac8296c,0x9ac30d6d,
+                0xd3400c8e,0x93401d6f,0xd2801ff0,0xb37c0c70,
+                0x9ac82c71,0xf100a4df,0x9a9f00c0,0x91000400,0xd65f03c0
+            };
+            for(unsigned i=0;i<sizeof(leaf)/sizeof(leaf[0]);++i)put(f[1].file,0x160+i*4,leaf[i]);
+            if(mode==FixtureMode::integerFailure)put(f[1].file,0x1a4,0xf100a8df);
+        }
     }
     f.push_back(std::move(rtld));return f;
 }
@@ -128,8 +140,9 @@ const char* stopName(Stop s){
 }
 Report run(std::uint64_t budget,FixtureMode mode){
     Report r;
-    r.guestFixture=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber||mode==FixtureMode::expanded||mode==FixtureMode::flagFailure||mode==FixtureMode::addressing||mode==FixtureMode::badDataAddress||mode==FixtureMode::badLiteral;
+    r.guestFixture=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber||mode==FixtureMode::expanded||mode==FixtureMode::flagFailure||mode==FixtureMode::addressing||mode==FixtureMode::badDataAddress||mode==FixtureMode::badLiteral||mode==FixtureMode::integer||mode==FixtureMode::integerFailure;
     r.dataFixture=mode==FixtureMode::addressing||mode==FixtureMode::badDataAddress||mode==FixtureMode::badLiteral;
+    r.integerFixture=mode==FixtureMode::integer||mode==FixtureMode::integerFailure;
     auto modules=fixture(mode);boot::LinkedImages images;
     auto inventory=boot::linkModules(modules,&images);auto plan=startup::plan(inventory);
     if(!plan.ready||!plan.rtldPresent||images.size()!=modules.size())return r;
@@ -209,6 +222,28 @@ Report run(std::uint64_t budget,FixtureMode mode){
                 auto result=a64::arithmetic(read(d.rn,true),d.immediate,d.wide,d.op==Op::subs);
                 flags=result.flags;++r.flagUpdates;write(d.rd,result.value,d.wide,false);break;
             }
+            case Op::regArithmetic:{
+                auto rhs=a64::shiftValue(read(d.rm,false),d.shift,d.wide,d.mode);
+                auto result=a64::arithmetic(read(d.rn,false),rhs,d.wide,(d.kind&2)!=0);
+                if(d.kind&1){flags=result.flags;++r.flagUpdates;}
+                write(d.rd,result.value,d.wide,false);++r.integerOps;break;
+            }
+            case Op::multiply:{
+                auto product=read(d.rn,false)*read(d.rm,false),acc=read(d.ra,false);
+                write(d.rd,d.kind?acc-product:acc+product,d.wide,false);++r.integerOps;break;
+            }
+            case Op::divide:
+                write(d.rd,a64::divideValue(read(d.rn,false),read(d.rm,false),d.wide,d.kind!=0),d.wide,false);
+                ++r.integerOps;++r.divideOps;break;
+            case Op::bitfield:
+                write(d.rd,a64::bitfieldValue(read(d.rd,false),read(d.rn,false),d.wide,d.kind,d.shift,static_cast<unsigned>(d.immediate)),d.wide,false);
+                ++r.integerOps;++r.bitfieldOps;break;
+            case Op::variableShift:
+                write(d.rd,a64::shiftValue(read(d.rn,false),read(d.rm,false),d.wide,d.kind),d.wide,false);
+                ++r.integerOps;break;
+            case Op::select:
+                write(d.rd,read(a64::conditionHolds(flags,d.condition)?d.rn:d.rm,false),d.wide,false);
+                ++r.integerOps;++r.selectOps;break;
             case Op::logical:{
                 auto result=a64::logic(read(d.rn,false),read(d.rm,false),d.wide,d.kind,d.mode,d.shift);
                 if(d.kind==3){flags=result.flags;++r.flagUpdates;}
@@ -323,6 +358,11 @@ Report run(std::uint64_t budget,FixtureMode mode){
     r.stop=call(plan.entryModule,plan.pc,"entry");
     r.entryExecuted=r.stop==Stop::returned;
     r.x0=regs[0];memory(plan.sp,8,false,r.stackValue);
+    if(r.integerFixture&&r.entryExecuted){
+        r.integerVerified=regs[2]==41&&regs[3]==3&&regs[4]==123&&regs[5]==126&&regs[6]==41&&regs[7]==123&&
+            regs[8]==2&&regs[9]==12&&regs[10]==3&&regs[11]==UINT64_MAX-11&&regs[12]==UINT64_MAX-2&&
+            regs[13]==UINT64_MAX-3&&regs[14]==11&&regs[15]==UINT64_MAX-11&&regs[16]==0x3f&&regs[17]==0xc000000000000000ull;
+    }
     if(r.dataFixture&&r.entryExecuted){
         std::uint64_t global=0;
         auto sdk=std::find_if(regions.begin(),regions.end(),[](const auto& v){return v.name=="sdk";});
@@ -343,6 +383,8 @@ std::string json(const Report& r){
        <<",\n\"address_ops\":"<<r.addressOps<<",\n\"data_loads\":"<<r.dataLoads<<",\n\"data_stores\":"<<r.dataStores
        <<",\n\"signed_loads\":"<<r.signedLoads<<",\n\"literal_loads\":"<<r.literalLoads<<",\n\"register_offsets\":"<<r.registerOffsets
        <<",\n\"writebacks\":"<<r.writebacks<<",\n\"data_verified\":"<<r.dataVerified
+       <<",\n\"integer_ops\":"<<r.integerOps<<",\n\"bitfield_ops\":"<<r.bitfieldOps<<",\n\"divide_ops\":"<<r.divideOps
+       <<",\n\"select_ops\":"<<r.selectOps<<",\n\"integer_verified\":"<<r.integerVerified
        <<",\n\"x0\":"<<r.x0<<",\n\"stack_value\":"<<r.stackValue<<",\n\"game_booted\":false,\n\"trace\":[";
     bool first=true;for(const auto& t:r.trace){if(!first)s<<',';first=false;s<<"\n{\"phase\":\""<<t.phase<<"\",\"module\":\""<<t.module<<"\",\"pc\":"<<t.pc<<",\"word\":"<<t.word<<"}";}
     s<<"\n]}\n";return s.str();

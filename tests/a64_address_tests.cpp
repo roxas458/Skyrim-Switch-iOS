@@ -18,7 +18,7 @@ int main(){
     if(!offsetAddress(100,UINT64_MAX,true,2,addr)||addr!=96||offsetAddress(0,UINT64_MAX,true,0,addr)||offsetAddress(UINT64_MAX,1,false,0,addr)||offsetAddress(0,UINT64_MAX,false,1,addr))return 12;
     if(signExtend(0xff,8)!=UINT64_MAX||signExtend(0x80ff,16)!=0xffffffffffff80ffull||signExtend(0x7f,8)!=127)return 13;
     if(decode(0xd8000000).op!=Op::unsupported||decode(0x3d400000).op!=Op::unsupported||translate({0xd0000009})||translate({0x3940018e}))return 14;
-    auto r=run();if(!r.passed()||!r.dataVerified||r.steps!=59)return 15;
+    auto r=run(256,FixtureMode::addressing);if(!r.passed()||!r.dataVerified||r.steps!=59)return 15;
     if(r.addressOps!=3||r.dataLoads!=8||r.dataStores!=3||r.signedLoads!=2||r.literalLoads!=1||r.registerOffsets!=2||r.writebacks!=2)return 16;
     if(run(256,FixtureMode::badDataAddress).stop!=Stop::memoryFault||run(256,FixtureMode::badLiteral).stop!=Stop::memoryFault)return 17;
     if(json(r).find("\"data_verified\":true")==std::string::npos)return 18;

@@ -30,6 +30,22 @@ Instruction decode(std::uint32_t w) noexcept {
         const bool sub=(w&(1u<<30))!=0,flags=(w&(1u<<29))!=0;
         d.op=flags?(sub?Op::subs:Op::adds):(sub?Op::sub:Op::add);
         d.immediate=std::uint64_t((w>>10)&0xfff)<<((w&(1u<<22))?12:0);
+    } else if((w&0x1f200000u)==0x0b000000u) {
+        d.mode=(w>>22)&3;d.shift=(w>>10)&63;d.rm=(w>>16)&31;d.kind=(w>>29)&3;
+        if(d.mode==3||(!d.wide&&d.shift>=32))return d;
+        d.op=Op::regArithmetic;
+    } else if((w&0x7fe00000u)==0x1b000000u) {
+        d.rm=(w>>16)&31;d.ra=(w>>10)&31;d.kind=(w>>15)&1;d.op=Op::multiply;
+    } else if((w&0x7fe0f800u)==0x1ac00800u) {
+        d.rm=(w>>16)&31;d.kind=(w>>10)&1;d.op=Op::divide;
+    } else if((w&0x7fe0f000u)==0x1ac02000u) {
+        d.rm=(w>>16)&31;d.kind=(w>>10)&3;d.op=Op::variableShift;
+    } else if((w&0x1f800000u)==0x13000000u) {
+        d.kind=(w>>29)&3;d.shift=(w>>16)&63;d.immediate=(w>>10)&63;
+        if(d.kind==3||((w>>22)&1)!=unsigned(d.wide)||(!d.wide&&(d.shift>=32||d.immediate>=32)))return d;
+        d.op=Op::bitfield;
+    } else if((w&0x7fe00c00u)==0x1a800000u) {
+        d.rm=(w>>16)&31;d.condition=(w>>12)&15;d.op=Op::select;
     } else if((w&0xff000010u)==0x54000000u) {
         d.op=Op::bcond;d.condition=w&15;d.displacement=sign((w>>5)&0x7ffffu,19)*4;
     } else if((w&0x1f200000u)==0x0a000000u) {
@@ -132,6 +148,44 @@ bool conditionHolds(Flags f,unsigned cond) noexcept {
     }
     return (cond&1)?!yes:yes;
 }
+std::uint64_t shiftValue(std::uint64_t v,std::uint64_t amount,bool wide,unsigned kind) noexcept {
+    const unsigned bits=wide?64:32;
+    const auto mask=wide?UINT64_MAX:0xffffffffull;
+    v&=mask;unsigned n=static_cast<unsigned>(amount&(bits-1));
+    if(!n)return v;
+    switch(kind){
+    case 0:return (v<<n)&mask;
+    case 1:return v>>n;
+    case 2:return (v>>n)|((v&(1ull<<(bits-1)))?(mask^(mask>>n)):0);
+    case 3:return ((v>>n)|(v<<(bits-n)))&mask;
+    default:return 0;
+    }
+}
+std::uint64_t divideValue(std::uint64_t a,std::uint64_t b,bool wide,bool signedDivision) noexcept {
+    const auto mask=wide?UINT64_MAX:0xffffffffull;
+    const auto signBit=wide?(1ull<<63):(1ull<<31);
+    a&=mask;b&=mask;if(!b)return 0;
+    if(!signedDivision)return a/b;
+    bool negA=(a&signBit)!=0,negB=(b&signBit)!=0;
+    auto magnitudeA=negA?((~a+1)&mask):a;
+    auto magnitudeB=negB?((~b+1)&mask):b;
+    auto q=magnitudeA/magnitudeB;
+    return (negA!=negB?~q+1:q)&mask;
+}
+std::uint64_t bitfieldValue(std::uint64_t dest,std::uint64_t src,bool wide,unsigned kind,unsigned r,unsigned s) noexcept {
+    const unsigned bits=wide?64:32;
+    const auto mask=wide?UINT64_MAX:0xffffffffull;
+    if(r>=bits||s>=bits||kind>2)return 0;
+    src&=mask;dest&=mask;
+    auto ones=[](unsigned n)->std::uint64_t{return n==64?UINT64_MAX:(1ull<<n)-1;};
+    unsigned width=s>=r?s-r+1:s+1;
+    unsigned low=s>=r?0:bits-r;
+    auto fieldMask=ones(width)<<low;
+    auto value=s>=r?(src>>r)&fieldMask:(src<<low)&fieldMask;
+    if(kind==1)return (dest&~fieldMask)|value;
+    if(kind==0&&(value&(1ull<<(low+width-1))))value|=~ones(low+width);
+    return value&mask;
+}
 Translation translate(const std::vector<std::uint32_t>& words) {
     Translation t;
     if(words.empty() || words.size()>4096) {t.error="Expected 1..4096 instruction words";return t;}
@@ -140,7 +194,7 @@ Translation translate(const std::vector<std::uint32_t>& words) {
     auto target=[](std::size_t i,const Instruction& d){return std::int64_t(i)+d.displacement/4;};
     for(std::size_t i=0;i<words.size();++i) {
         auto d=decode(words[i]); decoded.push_back(d);
-        if(d.op==Op::unsupported||d.op==Op::svc||d.op==Op::ldr||d.op==Op::str||d.op==Op::bl||d.op==Op::blr||d.op==Op::br||d.op==Op::adds||d.op==Op::subs||d.op==Op::bcond||d.op==Op::logical||d.op==Op::ldp||d.op==Op::stp||d.op==Op::adr||d.op==Op::adrp||d.op==Op::memory) {t.error="Unsupported word at index "+std::to_string(i);return t;}
+        if(d.op==Op::unsupported||d.op==Op::svc||d.op==Op::ldr||d.op==Op::str||d.op==Op::bl||d.op==Op::blr||d.op==Op::br||d.op==Op::adds||d.op==Op::subs||d.op==Op::bcond||d.op==Op::logical||d.op==Op::ldp||d.op==Op::stp||d.op==Op::adr||d.op==Op::adrp||d.op==Op::memory||d.op==Op::regArithmetic||d.op==Op::multiply||d.op==Op::divide||d.op==Op::bitfield||d.op==Op::variableShift||d.op==Op::select) {t.error="Unsupported word at index "+std::to_string(i);return t;}
         if(d.op==Op::b||d.op==Op::cbz||d.op==Op::cbnz) {
             auto j=target(i,d);
             if(j<0||j>=static_cast<std::int64_t>(words.size())) {t.error="Branch outside translation region at index "+std::to_string(i);return t;}
