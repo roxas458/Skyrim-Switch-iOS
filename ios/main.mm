@@ -12,6 +12,7 @@
 #include "port/audio.hpp"
 #import "input_screen.hpp"
 #include "port/integration.hpp"
+#include "port/boot.hpp"
 
 @interface PortDelegate : UIResponder <UIApplicationDelegate, AVAudioPlayerDelegate>
 @property(nonatomic, strong) UIWindow *window;
@@ -21,6 +22,8 @@
     UILabel *_dataStatus;
     UILabel *_engineStatus;
     UIButton *_engineButton;
+    UILabel *_bootStatus;
+    UIButton *_bootButton;
     UIButton *_scanButton;
     UILabel *_fixtureStatus;
     UILabel *_horizonStatus;
@@ -118,7 +121,14 @@
     _engineButton=[UIButton buttonWithType:UIButtonTypeSystem];
     [_engineButton setTitle:@"Run integration test" forState:UIControlStateNormal];
     [_engineButton addTarget:self action:@selector(runIntegration) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, status, _engineStatus, _engineButton, inputButton, _fixtureStatus, fixtureButton, _horizonStatus, horizonButton, _graphicsStatus, graphicsButton, _metalStatus, _metalPreview, _metalButton, _audioStatus, audioButton, _volume, stopButton, _mediaStatus, _mediaButton, _dataStatus, _scanButton]];
+    _bootStatus=[UILabel new];_bootStatus.numberOfLines=0;_bootStatus.textAlignment=NSTextAlignmentCenter;
+    _bootStatus.text=@"Boot blocked. Place accessible NSO modules in Files → Skyrim Switch iOS → Modules.";
+    _bootButton=[UIButton buttonWithType:UIButtonTypeSystem];
+    [_bootButton setTitle:@"Inspect boot modules" forState:UIControlStateNormal];
+    [_bootButton addTarget:self action:@selector(inspectBoot) forControlEvents:UIControlEventTouchUpInside];
+    NSURL *bootDocs=[[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    if(bootDocs)[[NSFileManager defaultManager] createDirectoryAtURL:[bootDocs URLByAppendingPathComponent:@"Modules" isDirectory:YES] withIntermediateDirectories:YES attributes:nil error:nil];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, status, _bootStatus, _bootButton, _engineStatus, _engineButton, inputButton, _fixtureStatus, fixtureButton, _horizonStatus, horizonButton, _graphicsStatus, graphicsButton, _metalStatus, _metalPreview, _metalButton, _audioStatus, audioButton, _volume, stopButton, _mediaStatus, _mediaButton, _dataStatus, _scanButton]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 20;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -146,6 +156,26 @@
     [self runMetal];
     [self scanData];
     return YES;
+}
+- (void)inspectBoot {
+    _bootButton.enabled=NO;_bootStatus.text=@"Inspecting module metadata…";
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
+        @autoreleasepool {
+            NSString *message=@"Boot blocked: inspection failed";
+            try {
+                NSURL *docs=[[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+                NSURL *root=[docs URLByAppendingPathComponent:@"Modules" isDirectory:YES];
+                if(root) {
+                    auto result=port::boot::scan(std::filesystem::path(root.fileSystemRepresentation));
+                    auto json=port::boot::json(result);
+                    NSData *bytes=[NSData dataWithBytes:json.data() length:json.size()];
+                    BOOL saved=[bytes writeToURL:[docs URLByAppendingPathComponent:@"boot-report.json"] atomically:YES];
+                    message=[NSString stringWithFormat:@"Boot blocked — %lu modules\nMain header: %@\n%@",(unsigned long)result.modules.size(),result.mainPresent?@"found":@"missing or invalid",saved?@"boot-report.json saved":@"Report not saved"];
+                }
+            }catch(...){}
+            dispatch_async(dispatch_get_main_queue(), ^{self->_bootStatus.text=message;self->_bootButton.enabled=YES;});
+        }
+    });
 }
 - (void)runIntegration {
     _engineButton.enabled=NO;

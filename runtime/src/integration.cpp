@@ -36,6 +36,8 @@ nso::Bytes fixture() {
 Execution runSynthetic(const nso::Bytes& file,std::uint64_t budget) {
     Execution e;
     if(file.size()>1024*1024)return e;
+    auto header=nso::inspect(file,file.size());
+    if(!header||header.header.imageSize>16ull*1024*1024)return e;
     auto image=nso::loadAnalysisImage(file);
     if(!image)return e;
     const auto& text=image.header.segments[0];
