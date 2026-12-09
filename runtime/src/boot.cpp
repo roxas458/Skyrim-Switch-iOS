@@ -1,4 +1,5 @@
 #include "port/boot.hpp"
+#include "port/startup.hpp"
 #include <algorithm>
 #include <fstream>
 #include <sstream>
@@ -70,7 +71,7 @@ Module inspect(const nso::Bytes& file,nso::Bytes* relocated,const LinkContext* c
         auto tag=get(b,p,8),value=get(b,p+8,8);
         if(tag==0){terminated=true;break;}
         if(tag==1)needed.push_back(value);
-        else if(tag==2||tag==4||tag==5||tag==6||tag==7||tag==8||tag==9||tag==10||tag==11||tag==14||tag==17||tag==18||tag==19||tag==20||tag==23||tag==35||tag==36||tag==37||tag==0x6ffffef5){
+        else if(tag==2||tag==4||tag==5||tag==6||tag==7||tag==8||tag==9||tag==10||tag==11||tag==12||tag==14||tag==17||tag==18||tag==19||tag==20||tag==23||tag==25||tag==27||tag==32||tag==33||tag==35||tag==36||tag==37||tag==0x6ffffef5){
             if(!tags.emplace(tag,value).second){m.detail="Duplicate dynamic metadata";return m;}
         }
     }
@@ -185,9 +186,37 @@ Module inspect(const nso::Bytes& file,nso::Bytes* relocated,const LinkContext* c
         if(patch.relative)++m.relativeApplied;else if(patch.external)++m.externalApplied;else ++m.localApplied;
     }
     m.imports.assign(imports.begin(),imports.end());
+    // Read constructor pointers only after the analysis relocations have been applied.
+    auto inText=[&](std::uint64_t address){
+        return address>=guestBase && (address-guestBase)%4==0 &&
+            contains(t.memoryOffset,t.memorySize,address-guestBase,4);
+    };
+    bool initOK=true;
+    if(tags.count(12)&&tags[12]){
+        if(tags[12]>m.imageBytes||!inText(guestBase+tags[12]))initOK=false;
+        else m.initAddresses.push_back(guestBase+tags[12]);
+    }
+    auto array=[&](std::uint64_t addrTag,std::uint64_t sizeTag,std::uint64_t& count,bool collect){
+        if(!tags.count(addrTag)&&!tags.count(sizeTag))return true;
+        if(!tags.count(addrTag)||!tags.count(sizeTag))return false;
+        auto size=tags[sizeTag],addr=tags[addrTag];
+        if(size%8||addr%8||size/8>4096||!mapped(h.header,addr,size))return false;
+        count=size/8;
+        if(!collect)return true; // preinit execution remains unsupported
+        for(std::uint64_t i=0;i<count;++i){
+            auto ptr=get(b,addr+8*i,8);
+            if(!ptr)continue;
+            if(!inText(ptr))return false;
+            m.initAddresses.push_back(ptr);
+        }
+        return true;
+    };
+    if(!array(25,27,m.initArrayCount,true)||!array(32,33,m.preinitArrayCount,false))initOK=false;
+    m.initMetadataValid=initOK;
+    if(!initOK)m.initAddresses.clear();
     m.relocationValid=true;
     if(relocated)*relocated=std::move(b);
-    m.detail="Analysis-only relocations; full symbol binding and game execution unavailable";
+    m.detail=initOK?"Analysis-only relocations; full symbol binding and game execution unavailable":"Invalid initialization metadata";
     return m;
 }
 namespace {
@@ -319,10 +348,13 @@ std::string json(const Inventory& out){
          <<",\"local_applied\":"<<m.localApplied<<",\"unresolved\":"<<m.unresolved<<",\"unsupported\":"<<m.unsupported
          <<",\"planned_base\":"<<m.plannedBase<<",\"link_attempted\":"<<m.linkAttempted
          <<",\"external_applied\":"<<m.externalApplied<<",\"export_count\":"<<m.exports.size()<<",\"exports_complete\":"<<m.exportsComplete
-         <<",\"soname\":"<<quote(m.soname)<<",\"needed\":[";
+         <<",\"init_metadata_valid\":"<<m.initMetadataValid<<",\"init_array_count\":"<<m.initArrayCount
+         <<",\"preinit_array_count\":"<<m.preinitArrayCount<<",\"init_addresses\":[";
+        for(std::size_t i=0;i<m.initAddresses.size();++i){if(i)s<<',';s<<m.initAddresses[i];}
+        s<<"],\"soname\":"<<quote(m.soname)<<",\"needed\":[";
         bool firstName=true;for(auto& n:m.needed){if(!firstName)s<<',';firstName=false;s<<quote(n);}s<<"],\"missing_dependencies\":[";firstName=true;for(auto& n:m.missingDependencies){if(!firstName)s<<',';firstName=false;s<<quote(n);}s<<"],\"imports\":[";firstName=true;for(auto& n:m.imports){if(!firstName)s<<',';firstName=false;s<<quote(n);}s<<"]}";
     }
-    s<<"\n],\n\"boot_blockers\":[\"real_game_module_validation\",\"full_relocation_application\",\"full_symbol_and_import_resolution\",\"startup_ABI_and_TLS\",\"CPU_and_Horizon_coverage\",\"NVN_and_engine_integration\",\"device_validation\"]\n}\n";return s.str();
+    s<<"\n],\n\"startup\":"<<startup::json(startup::plan(out))<<",\n\"boot_blockers\":[\"real_game_module_validation\",\"full_relocation_application\",\"full_symbol_and_import_resolution\",\"startup_ABI_and_TLS\",\"CPU_and_Horizon_coverage\",\"NVN_and_engine_integration\",\"device_validation\"]\n}\n";return s.str();
 }
 nso::Bytes fixture(){
     // Original synthetic module: TEXT + RODATA + DATA, no copyrighted code.
@@ -365,5 +397,18 @@ std::vector<NamedModule> linkerFixture(){
     // No third relocation in provider.
     put(provider,0x390+8,0,8);
     return {{"main",std::move(consumer)},{"sdk",std::move(provider)}};
+}
+std::vector<NamedModule> startupFixture(){
+    auto modules=linkerFixture();
+    for(auto& module:modules){
+        // Replace DT_NULL with DT_INIT, DT_INIT_ARRAY and DT_INIT_ARRAYSZ.
+        // The array's single slot is the RELATIVE relocation at DATA+0x2e0.
+        const std::uint64_t tags[][2]={{12,0x20},{25,0x22e0},{27,8},{0,0}};
+        for(unsigned i=0;i<4;++i){
+            put(module.file,0x1f0+16*i,tags[i][0],8);
+            put(module.file,0x1f8+16*i,tags[i][1],8);
+        }
+    }
+    return modules;
 }
 }

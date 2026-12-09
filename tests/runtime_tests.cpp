@@ -7,7 +7,7 @@ int main() {
     if (!runtime.initialize() || runtime.state() != port::State::ready) return 2;
     if (!runtime.initialize()) return 3;
     if (runtime.gameExecutableSupported()) return 4;
-    if (std::string(port::version()) != "0.12.2") return 5;
+    if (std::string(port::version()) != "0.12.3") return 5;
     if (port::diagnostics(runtime).find("not implemented") == std::string::npos) return 6;
     runtime.shutdown();
     runtime.shutdown();

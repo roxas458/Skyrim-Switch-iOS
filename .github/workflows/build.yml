@@ -1,4 +1,4 @@
-name: Dynamic linker validation
+name: Module startup validation
 on:
   push:
     branches: [main]
@@ -37,9 +37,9 @@ jobs:
           lipo "$app/SkyrimSwitchIOS" -verify_arch arm64
           mkdir -p package/Payload
           ditto "$app" package/Payload/SkyrimSwitchIOS.app
-          (cd package && ditto -c -k --keepParent Payload ../SkyrimSwitchIOS-0.12.2-unsigned.ipa)
+          (cd package && ditto -c -k --keepParent Payload ../SkyrimSwitchIOS-0.12.3-unsigned.ipa)
       - uses: actions/upload-artifact@v4
         with:
-          name: SkyrimSwitchIOS-0.12.2-unsigned
-          path: SkyrimSwitchIOS-0.12.2-unsigned.ipa
+          name: SkyrimSwitchIOS-0.12.3-unsigned
+          path: SkyrimSwitchIOS-0.12.3-unsigned.ipa
           if-no-files-found: error

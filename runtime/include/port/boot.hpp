@@ -22,6 +22,9 @@ struct Module {
     std::vector<Export> exports;
     std::uint64_t plannedBase=0, externalApplied=0;
     bool exportsComplete=false, linkAttempted=false;
+    bool initMetadataValid=false;
+    std::uint64_t initArrayCount=0, preinitArrayCount=0;
+    std::vector<std::uint64_t> initAddresses; // planned guest addresses, never callable pointers
 };
 // Optional output is a non-executable analysis copy; never a runnable image.
 Module inspect(const nso::Bytes& file, nso::Bytes* relocated=nullptr,const LinkContext* context=nullptr);
@@ -36,4 +39,5 @@ nso::Bytes relocationFixture();
 struct NamedModule { std::string name; nso::Bytes file; };
 Inventory linkModules(const std::vector<NamedModule>& modules);
 std::vector<NamedModule> linkerFixture();
+std::vector<NamedModule> startupFixture();
 }
