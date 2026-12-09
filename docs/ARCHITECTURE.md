@@ -5,7 +5,7 @@
 - Modules: implemented NSO0 header/segment checks, bounded analysis-only buffer construction, raw LZ4 decoding and zero-filled BSS. Hash validation, relocations, dynamic linking and actual game module testing remain pending. No executable mapping.
 - CPU: experimental A64 decoder, basic-block leaders and C++ source emission for a bounded integer/control-flow subset. Host build compiles a generated synthetic test; iOS build uses the same host-generated C++ in a native static library. Device validation is pending. Real game translation, memory, relocations and ABI boundaries remain pending.
 - OS: initial standalone heap/page permissions, event handle table and SVC-style dispatch model with synthetic tests. Real ABI, translated-code integration, threading, synchronization scheduling and IPC remain pending.
-- Graphics: portable CPU-backed resources, render-pass commands and checked triangle draw submission. No real GPU execution or NVN ABI. Metal backend and actual game graphics remain pending.
+- Graphics: portable CPU-backed resources and checked render-pass commands feed a limited iOS Metal backend for a synthetic RGBA8 triangle. Actual GPU results require device testing. Real NVN ABI, shader translation and game graphics remain pending.
 - Boot: require genuine engine initialization on a device before reporting success.
 - Gameplay: require rendered playable scenes, controls, audio, saves and repeatable tests.
 

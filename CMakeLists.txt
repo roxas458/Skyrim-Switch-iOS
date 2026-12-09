@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(SkyrimSwitchIOS VERSION 0.7.0 LANGUAGES CXX)
+project(SkyrimSwitchIOS VERSION 0.8.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -17,8 +17,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   get_filename_component(PORT_GENERATED_DIR "${PORT_GENERATED_HEADER}" DIRECTORY)
   add_library(native_fixture STATIC runtime/src/native_fixture.cpp)
   target_include_directories(native_fixture PUBLIC runtime/include PRIVATE "${PORT_GENERATED_DIR}")
-  add_executable(SkyrimSwitchIOS MACOSX_BUNDLE ios/main.mm)
-  target_link_libraries(SkyrimSwitchIOS PRIVATE switch_runtime native_fixture "-framework UIKit" "-framework Foundation")
+  add_executable(SkyrimSwitchIOS MACOSX_BUNDLE ios/main.mm ios/metal_backend.mm)
+  target_link_libraries(SkyrimSwitchIOS PRIVATE switch_runtime native_fixture "-framework UIKit" "-framework Foundation" "-framework Metal" "-framework CoreGraphics")
   target_compile_options(SkyrimSwitchIOS PRIVATE -fobjc-arc)
   set_target_properties(SkyrimSwitchIOS PROPERTIES
     OBJCXX_STANDARD 17

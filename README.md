@@ -2,7 +2,7 @@
 
 Experimental compatibility-layer project targeting the Nintendo Switch edition of Skyrim on iOS. Independent of the PC-edition project.
 
-## 0.7.0 — NVN Graphics Compatibility (foundation)
+## 0.8.0 — Metal Rendering (synthetic fixture)
 
 This version builds a native iOS diagnostic shell, portable C++ runtime foundation, local game resource scanner and an NSO structural parser with analysis-only segment loading. It does **not** load or execute Skyrim or implement full Horizon OS or NVN. It includes synthetic kernel and backend-neutral graphics models. A limited A64-to-C++ translator handles synthetic instruction regions. No game binaries, assets, firmware or keys are included. Use only legally obtained game data where permitted.
 
@@ -45,7 +45,10 @@ The host translator generates C++ during the build. The generated synthetic loop
 The portable C++ model provides a bounded guest heap, per-page read/write permissions, region queries, event handles and a limited SVC-style dispatcher. The iOS app runs a synthetic self-test at startup and on demand. See docs/HORIZON.md. Internal result codes and register conventions are not the real Horizon ABI. No actual game calls have been handled.
 
 ## Graphics compatibility foundation
-A portable resource manager provides bounded CPU-backed buffers and RGBA8 textures, checked uploads, resource lifetime management, render-pass command recording and validation of triangle draws. The iOS app runs a synthetic graphics model test. No proprietary NVN ABI, GPU command decoding, shader conversion or rendering is implemented. See docs/GRAPHICS.md.
+A portable resource manager provides bounded CPU-backed buffers and RGBA8 textures, checked uploads, resource lifetime management, render-pass command recording and validation of triangle draws. The iOS app runs a synthetic graphics model test. No proprietary NVN ABI, GPU command decoding or game shader conversion is implemented. A limited Metal renderer now consumes synthetic commands. See docs/GRAPHICS.md.
+
+## Metal test
+On a signed iOS device, Run Metal GPU test creates Metal resources and an original MSL shader, executes the validated synthetic render pass, reads back a 64x64 image, checks red triangle and blue background pixels, and shows the actual readback image. The test saves metal-report.json in Documents. A successful CI compile does not prove GPU execution. See docs/METAL.md.
 
 ## Next milestone
-0.8.0 — Metal Rendering: connect the validated synthetic command list to an actual Metal backend and render a test triangle. Full NVN and Horizon compatibility remain open.
+0.9.0 — Audio & Cinematics: native audio and media fixtures. Real NVN shader translation and game rendering remain open.

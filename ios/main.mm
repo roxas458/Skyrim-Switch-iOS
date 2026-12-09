@@ -4,6 +4,7 @@
 #include "port/native_fixture.hpp"
 #include "port/horizon.hpp"
 #include "port/graphics.hpp"
+#import "metal_backend.hpp"
 
 @interface PortDelegate : UIResponder <UIApplicationDelegate>
 @property(nonatomic, strong) UIWindow *window;
@@ -15,6 +16,9 @@
     UILabel *_fixtureStatus;
     UILabel *_horizonStatus;
     UILabel *_graphicsStatus;
+    UILabel *_metalStatus;
+    UIImageView *_metalPreview;
+    UIButton *_metalButton;
 }
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     (void)application; (void)options;
@@ -59,7 +63,16 @@
     UIButton *graphicsButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [graphicsButton setTitle:@"Run graphics model test" forState:UIControlStateNormal];
     [graphicsButton addTarget:self action:@selector(runGraphics) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, status, _fixtureStatus, fixtureButton, _horizonStatus, horizonButton, _graphicsStatus, graphicsButton, _dataStatus, _scanButton]];
+    _metalStatus = [UILabel new];
+    _metalStatus.numberOfLines = 0;
+    _metalStatus.textAlignment = NSTextAlignmentCenter;
+    _metalPreview = [UIImageView new];
+    _metalPreview.contentMode = UIViewContentModeScaleAspectFit;
+    [_metalPreview.heightAnchor constraintEqualToConstant:160].active = YES;
+    _metalButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_metalButton setTitle:@"Run Metal GPU test" forState:UIControlStateNormal];
+    [_metalButton addTarget:self action:@selector(runMetal) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, status, _fixtureStatus, fixtureButton, _horizonStatus, horizonButton, _graphicsStatus, graphicsButton, _metalStatus, _metalPreview, _metalButton, _dataStatus, _scanButton]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 20;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -84,8 +97,32 @@
     [self runFixture];
     [self runHorizon];
     [self runGraphics];
+    [self runMetal];
     [self scanData];
     return YES;
+}
+- (void)runMetal {
+    _metalButton.enabled = NO;
+    _metalPreview.image = nil;
+    _metalStatus.text = @"Running Metal GPU test…";
+    _metalStatus.textColor = UIColor.secondaryLabelColor;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool {
+            NSString *diagnostic = nil;
+            UIImage *image = RunMetalFixture(&diagnostic);
+            NSURL *docs = [[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+            NSURL *report = [docs URLByAppendingPathComponent:@"metal-report.json"];
+            NSDictionary *details = @{@"passed": @(image != nil), @"fixture": @"synthetic_triangle", @"detail": diagnostic ?: @"Unknown", @"game_rendering": @NO};
+            NSData *json = [NSJSONSerialization dataWithJSONObject:details options:NSJSONWritingPrettyPrinted error:nil];
+            if(report && json)[json writeToURL:report atomically:YES];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self->_metalPreview.image = image;
+                self->_metalStatus.text = diagnostic;
+                self->_metalStatus.textColor = image ? UIColor.systemGreenColor : UIColor.systemRedColor;
+                self->_metalButton.enabled = YES;
+            });
+        }
+    });
 }
 - (void)runGraphics {
     bool passed = false;
