@@ -2,7 +2,7 @@
 
 Experimental compatibility-layer project targeting the Nintendo Switch edition of Skyrim on iOS. Independent of the PC-edition project.
 
-## 0.10.0 — Mobile Touch Controls (prototype)
+## 0.11.0 — Creation Engine Integration (synthetic harness)
 
 This version builds a native iOS diagnostic shell, portable C++ runtime foundation, local game resource scanner and an NSO structural parser with analysis-only segment loading. It does **not** load or execute Skyrim or implement full Horizon OS or NVN. It includes synthetic kernel and backend-neutral graphics models. A limited A64-to-C++ translator handles synthetic instruction regions. No game binaries, assets, firmware or keys are included. Use only legally obtained game data where permitted.
 
@@ -36,7 +36,7 @@ Windows multi-config builds may place the executable in build/Release. Exit code
 After a host build, run `./build/nso_inspect /path/to/accessible/module` (Windows: build/Release/nso_inspect.exe for multi-config builds). The tool reads the header and validates segment ranges without executing or extracting any protected content. Extensionless modules are accepted if structurally valid. The C++ API can construct a non-executable byte image from a supplied NSO byte buffer, including raw LZ4 segments and zero-filled BSS. See docs/NSO.md for limitations. The iOS runtime links the library; module inspection UI is not implemented yet.
 
 ## A64 static translation prototype
-The host tool `a64_translate d2800060 d65f03c0` emits C++ for a small instruction region. It rejects unsupported words and out-of-region direct branches. Host CI compiles and runs a generated synthetic program. No real Skyrim code has been translated; the translator is not connected to guest memory or SVC dispatch; no complete ABI, dynamic linking or JIT. See docs/A64.md.
+The host tool `a64_translate d2800060 d65f03c0` emits C++ for a small instruction region. It rejects unsupported words and out-of-region direct branches. Host CI compiles and runs a generated synthetic program. No real Skyrim code has been translated; the static translator remains separate from the new synthetic interpreter's memory/SVC bridge; no complete ABI, dynamic linking or JIT. See docs/A64.md.
 
 ## Native runtime self-test
 The host translator generates C++ during the build. The generated synthetic loop is compiled into both the host test and the iOS app; no code is generated or loaded at runtime. The app runs the test on startup and exposes Run ARM64 self-test. Expected X0=0, X1=42 and PASS. A JSON report is saved as native-runtime-report.json in Documents. A successful CI build does not prove execution on an actual iPhone; obtain the report from a signed test installation before claiming device validation. The synthetic fixture is not Skyrim code.
@@ -58,5 +58,8 @@ This update also fixes the 0.8.0 iOS compilation failure caused by the Apple SDK
 ## Mobile input test
 Open mobile input test to use independent touch movement and camera pads, action buttons, adjustable persistent swipe sensitivity, and an extended-profile controller via Apple's GameController framework. The diagnostic display shows normalized movement, synthetic camera angles, held and edge masks and controller name. Host tests validate dead zones, source arbitration, edge tracking and reset behavior. This is not a game control overlay yet; physical multitouch and controller behavior require device testing.
 
+## Integrated runtime diagnostics
+Run integration test in the app or run ./build/engine_probe on the host. An original six-instruction NSO fixture is decoded and interpreted through the prototype Horizon heap syscall and guest load/store functions. It verifies X3=42, one SVC and a return. Graphics, PCM and input models are checked independently in the same report. Device Metal/audio/input tests are separate. The static translator does not yet support the new SVC/LDR/STR instructions. The optional CLI argument is a locally accessible NSO file for bounded static inspection only, not execution. See docs/INTEGRATION.md.
+
 ## Next milestone
-0.11.0 — Creation Engine Integration: begin a unified runtime integration harness and identify the remaining requirements for genuine game module execution.
+0.12.0 — Game Boot preparation: actual module inventory, instruction coverage diagnostics and explicit boot blockers. No genuine game boot is established.

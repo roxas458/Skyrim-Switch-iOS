@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 namespace port::a64 {
-enum class Op { unsupported, nop, movz, movn, movk, add, sub, b, cbz, cbnz, ret };
+enum class Op { unsupported, nop, movz, movn, movk, add, sub, b, cbz, cbnz, ret, svc, ldr, str };
 struct Instruction {
     Op op=Op::unsupported;
     bool wide=false;

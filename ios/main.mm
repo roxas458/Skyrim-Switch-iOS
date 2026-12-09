@@ -11,6 +11,7 @@
 #import <CoreMedia/CoreMedia.h>
 #include "port/audio.hpp"
 #import "input_screen.hpp"
+#include "port/integration.hpp"
 
 @interface PortDelegate : UIResponder <UIApplicationDelegate, AVAudioPlayerDelegate>
 @property(nonatomic, strong) UIWindow *window;
@@ -18,6 +19,8 @@
 @implementation PortDelegate {
     port::Runtime _runtime;
     UILabel *_dataStatus;
+    UILabel *_engineStatus;
+    UIButton *_engineButton;
     UIButton *_scanButton;
     UILabel *_fixtureStatus;
     UILabel *_horizonStatus;
@@ -110,7 +113,12 @@
     UIButton *inputButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [inputButton setTitle:@"Open mobile input test" forState:UIControlStateNormal];
     [inputButton addTarget:self action:@selector(openInput) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, status, inputButton, _fixtureStatus, fixtureButton, _horizonStatus, horizonButton, _graphicsStatus, graphicsButton, _metalStatus, _metalPreview, _metalButton, _audioStatus, audioButton, _volume, stopButton, _mediaStatus, _mediaButton, _dataStatus, _scanButton]];
+    _engineStatus=[UILabel new];_engineStatus.numberOfLines=0;_engineStatus.textAlignment=NSTextAlignmentCenter;
+    _engineStatus.text=@"Engine integration: synthetic tests only";
+    _engineButton=[UIButton buttonWithType:UIButtonTypeSystem];
+    [_engineButton setTitle:@"Run integration test" forState:UIControlStateNormal];
+    [_engineButton addTarget:self action:@selector(runIntegration) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, status, _engineStatus, _engineButton, inputButton, _fixtureStatus, fixtureButton, _horizonStatus, horizonButton, _graphicsStatus, graphicsButton, _metalStatus, _metalPreview, _metalButton, _audioStatus, audioButton, _volume, stopButton, _mediaStatus, _mediaButton, _dataStatus, _scanButton]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 20;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -138,6 +146,29 @@
     [self runMetal];
     [self scanData];
     return YES;
+}
+- (void)runIntegration {
+    _engineButton.enabled=NO;
+    _engineStatus.text=@"Running synthetic integration…";
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
+        @autoreleasepool {
+            NSString *message=@"Integration test failed";BOOL passed=NO;
+            try {
+                auto result=port::integration::selfTest();
+                auto json=port::integration::reportJson(result);
+                NSURL *docs=[[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+                NSURL *path=[docs URLByAppendingPathComponent:@"engine-integration-report.json"];
+                NSData *data=[NSData dataWithBytes:json.data() length:json.size()];
+                BOOL saved=path && [data writeToURL:path atomically:YES];
+                passed=result.passed();
+                message=[NSString stringWithFormat:@"Synthetic integration: %@\nX3=%llu · SVC=%u\nGame not booted\n%@",passed?@"PASS":@"FAIL",(unsigned long long)result.execution.x3,result.execution.syscalls,saved?@"Report saved":@"Report not saved"];
+            }catch(...){}
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self->_engineStatus.text=message;self->_engineStatus.textColor=passed?UIColor.systemGreenColor:UIColor.systemRedColor;
+                self->_engineButton.enabled=YES;
+            });
+        }
+    });
 }
 - (void)openInput {
     if(!self.window.rootViewController.presentedViewController)

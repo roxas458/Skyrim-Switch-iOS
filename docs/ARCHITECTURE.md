@@ -8,6 +8,7 @@
 - Graphics: portable CPU-backed resources and checked render-pass commands feed a limited iOS Metal backend for a synthetic RGBA8 triangle. Actual GPU results require device testing. Real NVN ABI, shader translation and game graphics remain pending.
 - Audio/media: bounded PCM/WAV fixture, AVAudioPlayer controls and local video first-frame decode/playback. Actual device and game media format validation remain pending.
 - Input: portable touch/controller state with normalized axes, dead zones, per-source action masks and edge consumption; iOS diagnostic screen and extended gamepad polling. No game HID ABI or engine integration yet.
+- Integration: NSO synthetic module -> bounded interpreter -> prototype SVC dispatcher and guest heap load/store. Independent graphics/PCM/input model checks in one report. No original engine linkage or execution.
 - Boot: require genuine engine initialization on a device before reporting success.
 - Gameplay: require rendered playable scenes, controls, audio, saves and repeatable tests.
 
