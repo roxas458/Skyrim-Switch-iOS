@@ -19,3 +19,5 @@ A successful CI build establishes compilation only, not game compatibility. No d
 - Logical immediate and extended registers: bounded ARM64 bitmask decoding, extended-register ADD/SUB with flags, TBZ/TBNZ and CSEL/CSINC/CSINV/CSNEG in the linked synthetic interpreter.
 
 - Compatibility audit: local bounded TEXT word inventory and candidate SVC IDs combined with linker/startup metadata. No runtime execution, authenticity check or game compatibility percentage.
+
+- Host execution diagnostics: the shared linked guest interpreter now accepts explicitly supplied local NSO module sets through a bounded host CLI, with real failure location reporting. No real ABI emulation for those files; stop on first SVC. iOS remains a diagnostic app. Original game execution remains untested.

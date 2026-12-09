@@ -279,7 +279,7 @@ void planAndLink(Inventory& out,const Reader& reader,LinkedImages* images=nullpt
         nso::Bytes bytes;
         if(!reader(m.name,bytes)){out.complete=false;out.modules[i].detail="Could not reread module for linking";continue;}
         nso::Bytes image;
-        if(images&&m.imageBytes>16ull*1024*1024-retained){out.complete=false;continue;}
+        if(images&&m.imageBytes>256ull*1024*1024-retained){out.complete=false;continue;}
         auto linked=inspect(bytes,images?&image:nullptr,&context);
         linked.name=m.name;linked.missingDependencies=std::move(missing);
         if(linked.imageBytes!=m.imageBytes||linked.soname!=m.soname||linked.needed!=m.needed||

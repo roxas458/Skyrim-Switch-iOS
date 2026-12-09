@@ -1,4 +1,4 @@
-name: Real module compatibility audit validation
+name: Integrated guest process diagnostics
 on:
   push:
     branches: [main]
@@ -39,11 +39,11 @@ jobs:
           lipo "$app/SkyrimSwitchIOS" -verify_arch arm64
           mkdir -p package/Payload
           ditto "$app" package/Payload/SkyrimSwitchIOS.app
-          (cd package && ditto -c -k --keepParent Payload ../SkyrimSwitchIOS-0.12.10-unsigned.ipa)
+          (cd package && ditto -c -k --keepParent Payload ../SkyrimSwitchIOS-0.13.0-unsigned.ipa)
       - uses: actions/upload-artifact@v4
         with:
-          name: SkyrimSwitchIOS-0.12.10-unsigned
-          path: SkyrimSwitchIOS-0.12.10-unsigned.ipa
+          name: SkyrimSwitchIOS-0.13.0-unsigned
+          path: SkyrimSwitchIOS-0.13.0-unsigned.ipa
           if-no-files-found: error
 
   windows-audit:
@@ -51,11 +51,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cmake -S . -B build -A x64
-      - run: cmake --build build --config Release --target module_audit audit_tests
-      - run: ctest --test-dir build -C Release -R module_audit_validation --output-on-failure
+      - run: cmake --build build --config Release --target module_audit audit_tests process_probe process_probe_tests
+      - run: ctest --test-dir build -C Release -R 'module_audit_validation|local_process_probe_validation' --output-on-failure
       - run: ./build/Release/module_audit.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: SkyrimSwitchIOS-0.12.10-Windows-Audit
-          path: build/Release/module_audit.exe
+          name: SkyrimSwitchIOS-0.13.0-Windows-Audit
+          path: |
+            build/Release/module_audit.exe
+            build/Release/process_probe.exe
           if-no-files-found: error

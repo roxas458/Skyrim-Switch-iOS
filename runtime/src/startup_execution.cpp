@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <limits>
 #include <sstream>
+#include <fstream>
 namespace port::startup_execution {
 namespace {
 using Bytes=nso::Bytes;
@@ -137,6 +138,15 @@ struct Region {
     nso::Header header;
     Bytes image;
 };
+std::string quoted(const std::string& str){
+    std::ostringstream s;s<<'"';const char* hex="0123456789abcdef";
+    for(unsigned char c:str){if(c=='"'||c=='\\')s<<'\\'<<char(c);else if(c<32||c>=127)s<<"\\u00"<<hex[c>>4]<<hex[c&15];else s<<char(c);}s<<'"';return s.str();
+}
+bool moduleName(const std::string& name){
+    if(name=="main"||name=="rtld"||name=="sdk")return true;
+    if(name.size()==7&&name.compare(0,6,"subsdk")==0&&name[6]>='0'&&name[6]<='9')return true;
+    return name.size()>4&&name.substr(name.size()-4)==".nso";
+}
 const char* stopName(Stop s){
     switch(s){case Stop::returned:return "returned";case Stop::linkBlocked:return "link_blocked";
     case Stop::invalidPC:return "invalid_pc";case Stop::unsupported:return "unsupported_instruction";
@@ -145,23 +155,23 @@ const char* stopName(Stop s){
     case Stop::stackMismatch:return "stack_mismatch";case Stop::callDepth:return "call_depth_limit";case Stop::registerMismatch:return "callee_saved_register_mismatch";}return "unknown";
 }
 }
-Report run(std::uint64_t budget,FixtureMode mode){
-    Report r;
-    r.guestFixture=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber||mode==FixtureMode::expanded||mode==FixtureMode::flagFailure||mode==FixtureMode::addressing||mode==FixtureMode::badDataAddress||mode==FixtureMode::badLiteral||mode==FixtureMode::integer||mode==FixtureMode::integerFailure||mode==FixtureMode::logicalExtended||mode==FixtureMode::logicalFailure;
-    r.dataFixture=mode==FixtureMode::addressing||mode==FixtureMode::badDataAddress||mode==FixtureMode::badLiteral;
-    r.integerFixture=mode==FixtureMode::integer||mode==FixtureMode::integerFailure;
-    r.logicalFixture=mode==FixtureMode::logicalExtended||mode==FixtureMode::logicalFailure;
-    auto modules=fixture(mode);boot::LinkedImages images;
+static Report executeModules(const std::vector<boot::NamedModule>& modules,std::uint64_t budget,Report r){
+    boot::LinkedImages images;
     auto inventory=boot::linkModules(modules,&images);auto plan=startup::plan(inventory);
-    if(!plan.ready||!plan.rtldPresent||images.size()!=modules.size())return r;
+    if(!plan.ready||(!r.localProbe&&!plan.rtldPresent)||images.size()!=modules.size()){
+        r.blockers=plan.blockers;
+        if(!inventory.complete)r.blockers.push_back("module inventory or retained-image budget incomplete");
+        if(images.size()!=modules.size())r.blockers.push_back("not all analysis images retained");
+        r.detail="Linkage or startup plan blocked";return r;
+    }
     r.planReady=true;
     std::vector<Region> regions;
     for(const auto& m:inventory.modules){
         auto src=std::find_if(modules.begin(),modules.end(),[&](const auto& v){return v.name==m.name;});
         auto img=images.find(m.name);
-        if(src==modules.end()||img==images.end())return r;
+        if(src==modules.end()||img==images.end()){r.detail="Module image unavailable";return r;}
         auto h=nso::inspect(src->file,src->file.size());
-        if(!h||img->second.size()!=h.header.imageSize)return r;
+        if(!h||img->second.size()!=h.header.imageSize){r.detail="Invalid linked image";return r;}
         regions.push_back({m.name,m.plannedBase,h.header,std::move(img->second)});
     }
     auto regs=plan.x;auto sp=plan.sp;a64::Flags flags;
@@ -169,7 +179,7 @@ Report run(std::uint64_t budget,FixtureMode mode){
     horizon::Kernel kernel;
     constexpr std::uint64_t sentinel=0xfffffffffffffff0ull;
     budget=std::min<std::uint64_t>(budget,100000);
-    auto memory=[&](std::uint64_t addr,unsigned size,bool writing,std::uint64_t& value){
+    auto memoryImpl=[&](std::uint64_t addr,unsigned size,bool writing,std::uint64_t& value){
         auto access=[&](Bytes& bytes,std::uint64_t offset){
             if(writing)put(bytes,offset,value,size);
             else{value=0;for(unsigned i=0;i<size;++i)value|=std::uint64_t(bytes[offset+i])<<(i*8);}
@@ -191,6 +201,10 @@ Report run(std::uint64_t budget,FixtureMode mode){
         if(kernel.memory.read(addr,bytes,size)!=horizon::Result::success)return false;
         value=0;for(unsigned i=0;i<size;++i)value|=std::uint64_t(bytes[i])<<(8*i);return true;
     };
+    auto memory=[&](std::uint64_t addr,unsigned size,bool writing,std::uint64_t& value){
+        auto ok=memoryImpl(addr,size,writing,value);
+        if(!ok){r.memoryFaultObserved=true;r.faultAddress=addr;}return ok;
+    };
     auto call=[&](const std::string& module,std::uint64_t pc,const char* phase){
         auto region=std::find_if(regions.begin(),regions.end(),[&](auto& v){return v.name==module;});
         if(region==regions.end())return Stop::invalidPC;
@@ -207,15 +221,17 @@ Report run(std::uint64_t budget,FixtureMode mode){
             if(idx==31){if(stack)sp=value;}else regs[idx]=value;
         };
         while(r.steps<budget){
+            r.lastPC=pc;r.lastSP=sp;r.lastWord=0;
             region=std::find_if(regions.begin(),regions.end(),[&](const auto& v){
                 auto t=v.header.segments[0];return contains(v.base+t.memoryOffset,t.memorySize,pc,4);
             });
             if(pc%4||region==regions.end())return Stop::invalidPC;
             if(previousModule.empty()&&region->name!=module)return Stop::invalidPC;
             if(!previousModule.empty()&&previousModule!=region->name)++r.moduleTransitions;
-            previousModule=region->name;
+            previousModule=region->name;r.lastModule=region->name;
             auto offset=pc-region->base;std::uint32_t word=0;
             for(unsigned i=0;i<4;++i)word|=std::uint32_t(region->image[offset+i])<<(i*8);
+            r.lastWord=word;
             if(r.trace.size()<256)r.trace.push_back({phase,region->name,pc,word});
             ++r.steps;
             auto d=a64::decode(word);auto next=pc+4;using a64::Op;
@@ -354,6 +370,10 @@ Report run(std::uint64_t budget,FixtureMode mode){
                 break;
             }
             case Op::svc:{
+                r.svcObserved=true;r.lastSvc=static_cast<std::uint32_t>(d.immediate);
+                // Local diagnostics stop at the first SVC: the synthetic ABI
+                // is not safe to substitute for an unverified Horizon ABI.
+                if(r.localProbe)return Stop::syscallFault;
                 horizon::Registers s;std::copy_n(regs.begin(),8,s.x.begin());
                 auto status=horizon::dispatch(kernel,static_cast<std::uint32_t>(d.immediate),s);
                 std::copy(s.x.begin(),s.x.end(),regs.begin());
@@ -374,11 +394,24 @@ Report run(std::uint64_t budget,FixtureMode mode){
         }
         return Stop::budget;
     };
+    if(r.localProbe){
+        // Begin at the declared module TEXT start, not the inferred branch
+        // destination. Let RTLD perform its own initialization. Never call
+        // constructors separately in this experimental entry-only path.
+        auto entry=std::find_if(regions.begin(),regions.end(),[&](const auto& v){return v.name==plan.entryModule;});
+        if(entry==regions.end()){r.detail="Entry module missing";return r;}
+        r.entryAttempted=true;
+        r.stop=call(entry->name,entry->base+entry->header.segments[0].memoryOffset,"local_entry");
+        r.entryExecuted=r.stop==Stop::returned;r.x0=regs[0];r.lastSP=sp;
+        r.detail="Experimental entry-only interpretation with synthetic stack and registers; no real Horizon ABI";
+        return r;
+    }
     for(const auto& ctor:plan.constructors){
         r.stop=call(ctor.module,ctor.address,"constructor");
         if(r.stop!=Stop::returned)return r;
         ++r.constructorsReturned;
     }
+    r.entryAttempted=true;
     r.stop=call(plan.entryModule,plan.pc,"entry");
     r.entryExecuted=r.stop==Stop::returned;
     r.x0=regs[0];memory(plan.sp,8,false,r.stackValue);
@@ -402,9 +435,45 @@ Report run(std::uint64_t budget,FixtureMode mode){
     }
     return r;
 }
+Report run(std::uint64_t budget,FixtureMode mode){
+    Report r;
+    r.guestFixture=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber||mode==FixtureMode::expanded||mode==FixtureMode::flagFailure||mode==FixtureMode::addressing||mode==FixtureMode::badDataAddress||mode==FixtureMode::badLiteral||mode==FixtureMode::integer||mode==FixtureMode::integerFailure||mode==FixtureMode::logicalExtended||mode==FixtureMode::logicalFailure;
+    r.dataFixture=mode==FixtureMode::addressing||mode==FixtureMode::badDataAddress||mode==FixtureMode::badLiteral;
+    r.integerFixture=mode==FixtureMode::integer||mode==FixtureMode::integerFailure;
+    r.logicalFixture=mode==FixtureMode::logicalExtended||mode==FixtureMode::logicalFailure;
+    return executeModules(fixture(mode),budget,std::move(r));
+}
+Report probeLocal(const std::filesystem::path& root,std::uint64_t budget){
+    Report r;r.localProbe=true;
+    constexpr std::uint64_t fileCap=128ull*1024*1024,totalCap=256ull*1024*1024;
+    std::error_code ec;
+    auto status=std::filesystem::symlink_status(root,ec);
+    if(ec||!std::filesystem::is_directory(status)){r.detail="Invalid module directory";return r;}
+    std::vector<boot::NamedModule> modules;
+    std::uint64_t total=0;unsigned visited=0;
+    for(std::filesystem::directory_iterator it(root,ec),end;!ec&&it!=end;it.increment(ec)){
+        if(++visited>1024){r.detail="Directory entry limit";return r;}
+        auto name=it->path().filename().u8string();if(!moduleName(name))continue;
+        if(modules.size()>=32){r.detail="Module count limit";return r;}
+        auto st=it->symlink_status(ec);
+        if(ec||!std::filesystem::is_regular_file(st)){r.detail="Module is not a regular file";return r;}
+        auto size=it->file_size(ec);
+        if(ec||size<nso::headerSize||size>fileCap||size>totalCap-total){r.detail="Module file size outside diagnostic limits";return r;}
+        nso::Bytes data(static_cast<std::size_t>(size));
+        std::ifstream in(it->path(),std::ios::binary);
+        if(!in.read(reinterpret_cast<char*>(data.data()),static_cast<std::streamsize>(size))){r.detail="Module read failed";return r;}
+        total+=size;modules.push_back({std::move(name),std::move(data)});
+    }
+    if(ec||modules.empty()){r.detail="Module directory empty or unreadable";return r;}
+    return executeModules(modules,budget,std::move(r));
+}
 std::string json(const Report& r){
     std::ostringstream s;s<<std::boolalpha<<"{\n\"passed\":"<<r.passed()<<",\n\"synthetic_plan_ready\":"<<r.planReady
-       <<",\n\"synthetic_entry_returned\":"<<r.entryExecuted<<",\n\"stop\":\""<<stopName(r.stop)
+       <<",\n\"local_probe\":"<<r.localProbe<<",\n\"entry_attempted\":"<<r.entryAttempted
+       <<",\n\"entry_returned\":"<<r.entryExecuted<<",\n\"synthetic_entry_returned\":"<<(!r.localProbe&&r.entryExecuted)
+       <<",\n\"last_module\":"<<quoted(r.lastModule)<<",\n\"last_pc\":"<<r.lastPC<<",\n\"last_word\":"<<r.lastWord
+       <<",\n\"last_sp\":"<<r.lastSP<<",\n\"fault_address_valid\":"<<r.memoryFaultObserved<<",\n\"fault_address\":"<<r.faultAddress
+       <<",\n\"svc_observed\":"<<r.svcObserved<<",\n\"last_svc\":"<<r.lastSvc<<",\n\"detail\":"<<quoted(r.detail)<<",\n\"stop\":\""<<stopName(r.stop)
        <<"\",\n\"constructors_returned\":"<<r.constructorsReturned<<",\n\"steps\":"<<r.steps
        <<",\n\"calls\":"<<r.calls<<",\n\"max_call_depth\":"<<r.maxDepth<<",\n\"module_transitions\":"<<r.moduleTransitions
        <<",\n\"conditional_branches\":"<<r.conditionalBranches<<",\n\"taken_conditions\":"<<r.takenConditions
@@ -417,8 +486,10 @@ std::string json(const Report& r){
        <<",\n\"immediate_logic_ops\":"<<r.immediateLogicOps<<",\n\"extended_ops\":"<<r.extendedOps
        <<",\n\"bit_branches\":"<<r.bitBranches<<",\n\"taken_bit_branches\":"<<r.takenBitBranches
        <<",\n\"conditional_select_ops\":"<<r.conditionalSelectOps<<",\n\"logical_verified\":"<<r.logicalVerified
-       <<",\n\"x0\":"<<r.x0<<",\n\"stack_value\":"<<r.stackValue<<",\n\"game_booted\":false,\n\"trace\":[";
-    bool first=true;for(const auto& t:r.trace){if(!first)s<<',';first=false;s<<"\n{\"phase\":\""<<t.phase<<"\",\"module\":\""<<t.module<<"\",\"pc\":"<<t.pc<<",\"word\":"<<t.word<<"}";}
+       <<",\n\"x0\":"<<r.x0<<",\n\"stack_value\":"<<r.stackValue<<",\n\"game_booted\":false,\n\"blockers\":[";
+    bool sep=false;for(auto& x:r.blockers){if(sep)s<<',';sep=true;s<<quoted(x);}
+    s<<"],\n\"trace\":[";
+    bool first=true;for(const auto& t:r.trace){if(!first)s<<',';first=false;s<<"\n{\"phase\":"<<quoted(t.phase)<<",\"module\":"<<quoted(t.module)<<",\"pc\":"<<t.pc<<",\"word\":"<<t.word<<"}";}
     s<<"\n]}\n";return s.str();
 }
 }
