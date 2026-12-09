@@ -2,9 +2,9 @@
 
 Experimental compatibility-layer project targeting the Nintendo Switch edition of Skyrim on iOS. Independent of the PC-edition project.
 
-## 0.3.0 — NSO Module Loader
+## 0.4.0 — ARM64 Static Recompilation (prototype)
 
-This version builds a native iOS diagnostic shell, portable C++ runtime foundation, local game resource scanner and an NSO structural parser with analysis-only segment loading. It does **not** load or execute Skyrim, implement Horizon OS or NVN, or translate game code. No game binaries, assets, firmware or keys are included. Use only legally obtained game data where permitted.
+This version builds a native iOS diagnostic shell, portable C++ runtime foundation, local game resource scanner and an NSO structural parser with analysis-only segment loading. It does **not** load or execute Skyrim or implement Horizon OS or NVN. A limited A64-to-C++ translator handles synthetic instruction regions. No game binaries, assets, firmware or keys are included. Use only legally obtained game data where permitted.
 
 ## Build
 Host tests:
@@ -31,5 +31,8 @@ Windows multi-config builds may place the executable in build/Release. Exit code
 ## NSO module inspection
 After a host build, run `./build/nso_inspect /path/to/accessible/module` (Windows: build/Release/nso_inspect.exe for multi-config builds). The tool reads the header and validates segment ranges without executing or extracting any protected content. Extensionless modules are accepted if structurally valid. The C++ API can construct a non-executable byte image from a supplied NSO byte buffer, including raw LZ4 segments and zero-filled BSS. See docs/NSO.md for limitations. The iOS runtime links the library; module inspection UI is not implemented yet.
 
+## A64 static translation prototype
+The host tool `a64_translate d2800060 d65f03c0` emits C++ for a small instruction region. It rejects unsupported words and out-of-region direct branches. Host CI compiles and runs a generated synthetic program. No real Skyrim code has been translated; no guest memory, system calls, ABI, dynamic linking or JIT. See docs/A64.md.
+
 ## Next milestone
-0.4.0 — ARM64 Static Recompilation: instruction decoding and synthetic translation tests before attempting actual game code.
+0.5.0 — Native iOS Runtime: integrate the generated synthetic fixture into the native app and validate on-device execution.
