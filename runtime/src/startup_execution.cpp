@@ -41,7 +41,7 @@ std::vector<boot::NamedModule> fixture(FixtureMode mode){
     if(mode==FixtureMode::badReturn)put(rtld.file,0x13c,0xd65f0000); // RET X0
     if(mode==FixtureMode::stackMismatch)put(rtld.file,0x138,0xd10043ff); // SUB SP,SP,16
     if(mode==FixtureMode::unresolved)f.erase(f.begin()+1);
-    const bool nested=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber;
+    const bool nested=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber||mode==FixtureMode::expanded||mode==FixtureMode::flagFailure;
     if(nested){
         // The rtld fixture imports the SDK function through a relocated DATA slot.
         // Set DT_NEEDED rather than SONAME; the original linker fixture has
@@ -79,6 +79,18 @@ std::vector<boot::NamedModule> fixture(FixtureMode mode){
         if(mode==FixtureMode::invalidTarget)put(rtld.file,0x14c,0xd2800009); // BLR X9=0
         if(mode==FixtureMode::recursion)put(f[1].file,0x150,0x94000000);
         if(mode==FixtureMode::clobber)put(f[1].file,0x160,0xd28000f3);
+        if(mode==FixtureMode::expanded||mode==FixtureMode::flagFailure){
+            // Standard frame pair, CMP immediate, TST register, AND, ADDS,
+            // conditional branches. Failure path returns zero with restored frame.
+            const std::uint32_t leaf[]={
+                0xa9bf7bfd,0x910003fd,0xf100a41f,0x54000161,
+                0xd280002a,0xea0a001f,0x54000100,0x8a0a000b,
+                0xf100057f,0x540000a1,0xb1000400,0x54000062,
+                0x14000003,0xd503201f,0xd2800000,0xa8c17bfd,0xd65f03c0
+            };
+            for(unsigned i=0;i<sizeof(leaf)/sizeof(leaf[0]);++i)put(f[1].file,0x160+i*4,leaf[i]);
+            if(mode==FixtureMode::flagFailure)put(f[1].file,0x168,0xf100a81f);
+        }
     }
     f.push_back(std::move(rtld));return f;
 }
@@ -98,7 +110,7 @@ const char* stopName(Stop s){
 }
 Report run(std::uint64_t budget,FixtureMode mode){
     Report r;
-    r.guestFixture=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber;
+    r.guestFixture=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber||mode==FixtureMode::expanded||mode==FixtureMode::flagFailure;
     auto modules=fixture(mode);boot::LinkedImages images;
     auto inventory=boot::linkModules(modules,&images);auto plan=startup::plan(inventory);
     if(!plan.ready||!plan.rtldPresent||images.size()!=modules.size())return r;
@@ -112,7 +124,7 @@ Report run(std::uint64_t budget,FixtureMode mode){
         if(!h||img->second.size()!=h.header.imageSize)return r;
         regions.push_back({m.name,m.plannedBase,h.header,std::move(img->second)});
     }
-    auto regs=plan.x;auto sp=plan.sp;
+    auto regs=plan.x;auto sp=plan.sp;a64::Flags flags;
     if(r.guestFixture)regs[19]=0x1234;
     horizon::Kernel kernel;
     constexpr std::uint64_t sentinel=0xfffffffffffffff0ull;
@@ -174,6 +186,40 @@ Report run(std::uint64_t budget,FixtureMode mode){
             case Op::movk:write(d.rd,(read(d.rd,false)&~(0xffffull<<d.shift))|d.immediate,d.wide,false);break;
             case Op::add:write(d.rd,read(d.rn,true)+d.immediate,d.wide,true);break;
             case Op::sub:write(d.rd,read(d.rn,true)-d.immediate,d.wide,true);break;
+            case Op::adds:case Op::subs:{
+                auto result=a64::arithmetic(read(d.rn,true),d.immediate,d.wide,d.op==Op::subs);
+                flags=result.flags;++r.flagUpdates;write(d.rd,result.value,d.wide,false);break;
+            }
+            case Op::logical:{
+                auto result=a64::logic(read(d.rn,false),read(d.rm,false),d.wide,d.kind,d.mode,d.shift);
+                if(d.kind==3){flags=result.flags;++r.flagUpdates;}
+                write(d.rd,result.value,d.wide,false);break;
+            }
+            case Op::bcond:
+                ++r.conditionalBranches;
+                if(a64::conditionHolds(flags,d.condition)){++r.takenConditions;next=static_cast<std::uint64_t>(static_cast<std::int64_t>(pc)+d.displacement);}
+                break;
+            case Op::ldp:case Op::stp:{
+                // This revision supports paired accesses to the synthetic stack
+                // only. Validate the entire pair before modifying memory.
+                auto base=read(d.rn,true);
+                auto offset=[&](std::uint64_t& addr){
+                    if(d.displacement<0){auto delta=static_cast<std::uint64_t>(-d.displacement);if(base<delta)return false;addr=base-delta;}
+                    else{auto delta=static_cast<std::uint64_t>(d.displacement);if(delta>UINT64_MAX-base)return false;addr=base+delta;}return true;
+                };
+                std::uint64_t adjusted=0;
+                if(!offset(adjusted))return Stop::memoryFault;
+                auto addr=d.mode==1?base:adjusted;
+                unsigned size=d.wide?8:4;
+                if((d.rn==31&&base%16)||addr%size||!contains(plan.stackBase,plan.stack.size(),addr,2*size))return Stop::memoryFault;
+                if(d.mode!=2&&d.rn==31&&(adjusted%16||!contains(plan.stackBase,plan.stack.size(),adjusted,0)))return Stop::stackMismatch;
+                auto first=read(d.rd,false),second=read(d.rt2,false);
+                bool store=d.op==Op::stp;
+                if(!memory(addr,size,store,first)||!memory(addr+size,size,store,second))return Stop::memoryFault;
+                if(!store){write(d.rd,first,d.wide,false);write(d.rt2,second,d.wide,false);}
+                if(d.mode!=2)write(d.rn,adjusted,true,true);
+                ++r.pairTransfers;break;
+            }
             case Op::b:next=static_cast<std::uint64_t>(static_cast<std::int64_t>(pc)+d.displacement);break;
             case Op::bl:case Op::blr:{
                 if(frames.size()>=65)return Stop::callDepth;
@@ -232,6 +278,8 @@ std::string json(const Report& r){
        <<",\n\"synthetic_entry_returned\":"<<r.entryExecuted<<",\n\"stop\":\""<<stopName(r.stop)
        <<"\",\n\"constructors_returned\":"<<r.constructorsReturned<<",\n\"steps\":"<<r.steps
        <<",\n\"calls\":"<<r.calls<<",\n\"max_call_depth\":"<<r.maxDepth<<",\n\"module_transitions\":"<<r.moduleTransitions
+       <<",\n\"conditional_branches\":"<<r.conditionalBranches<<",\n\"taken_conditions\":"<<r.takenConditions
+       <<",\n\"pair_transfers\":"<<r.pairTransfers<<",\n\"flag_updates\":"<<r.flagUpdates
        <<",\n\"x0\":"<<r.x0<<",\n\"stack_value\":"<<r.stackValue<<",\n\"game_booted\":false,\n\"trace\":[";
     bool first=true;for(const auto& t:r.trace){if(!first)s<<',';first=false;s<<"\n{\"phase\":\""<<t.phase<<"\",\"module\":\""<<t.module<<"\",\"pc\":"<<t.pc<<",\"word\":"<<t.word<<"}";}
     s<<"\n]}\n";return s.str();

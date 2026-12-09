@@ -1,5 +1,6 @@
 #include "port/a64.hpp"
 #include <set>
+#include <limits>
 #include <sstream>
 namespace port::a64 {
 namespace {
@@ -22,9 +23,24 @@ Instruction decode(std::uint32_t w) noexcept {
         if(!d.wide && d.shift>=32) return d;
         d.immediate=std::uint64_t((w>>5)&0xffff)<<d.shift;
         d.op=((w>>29)&3)==2?Op::movz:((w>>29)&3)==0?Op::movn:Op::movk;
-    } else if((w&0x3f800000u)==0x11000000u) {
-        d.op=(w&(1u<<30))?Op::sub:Op::add;
+    } else if((w&0x1f800000u)==0x11000000u) {
+        const bool sub=(w&(1u<<30))!=0,flags=(w&(1u<<29))!=0;
+        d.op=flags?(sub?Op::subs:Op::adds):(sub?Op::sub:Op::add);
         d.immediate=std::uint64_t((w>>10)&0xfff)<<((w&(1u<<22))?12:0);
+    } else if((w&0xff000010u)==0x54000000u) {
+        d.op=Op::bcond;d.condition=w&15;d.displacement=sign((w>>5)&0x7ffffu,19)*4;
+    } else if((w&0x1f200000u)==0x0a000000u) {
+        d.kind=(w>>29)&3;d.mode=(w>>22)&3;d.shift=(w>>10)&63;d.rm=(w>>16)&31;
+        if(!d.wide&&d.shift>=32)return d;
+        d.op=Op::logical;
+    } else if((w&0x7e000000u)==0x28000000u) {
+        unsigned opc=(w>>30)&3;d.mode=(w>>23)&3;d.rt2=(w>>10)&31;
+        if((opc!=0&&opc!=2)||!d.mode)return d;
+        d.wide=opc==2;bool load=(w&(1u<<22))!=0;
+        if(load&&d.rd==d.rt2)return d;
+        if(d.mode!=2&&d.rn!=31&&(d.rn==d.rd||d.rn==d.rt2))return d;
+        d.displacement=sign((w>>15)&127,7)*(d.wide?8:4);
+        d.op=load?Op::ldp:Op::stp;
     } else if((w&0x7c000000u)==0x14000000u) {
         d.op=(w>>31)?Op::bl:Op::b; d.displacement=sign(w&0x03ffffffu,26)*4;
     } else if((w&0x7e000000u)==0x34000000u) {
@@ -40,6 +56,38 @@ Instruction decode(std::uint32_t w) noexcept {
     } else if((w&0xfffffc1fu)==0xd65f0000u && d.rn!=31) d.op=Op::ret;
     return d;
 }
+AluResult arithmetic(std::uint64_t a,std::uint64_t b,bool wide,bool subtract) noexcept {
+    const std::uint64_t mask=wide?UINT64_MAX:0xffffffffull,signBit=wide?(1ull<<63):(1ull<<31);
+    a&=mask;b&=mask;
+    auto value=(subtract?a-b:a+b)&mask;
+    const bool carry=subtract?a>=b:value<a;
+    const bool overflow=(subtract?((a^b)&(a^value)):((~(a^b))&(a^value)))&signBit;
+    return {value,{bool(value&signBit),value==0,carry,overflow}};
+}
+AluResult logic(std::uint64_t a,std::uint64_t b,bool wide,unsigned kind,unsigned shiftType,unsigned amount) noexcept {
+    const unsigned bits=wide?64:32;
+    const std::uint64_t mask=wide?UINT64_MAX:0xffffffffull,signBit=1ull<<(bits-1);
+    a&=mask;b&=mask;
+    if(amount>=bits||kind>3||shiftType>3)return {};
+    if(amount){
+        if(shiftType==0)b=(b<<amount)&mask;
+        else if(shiftType==1)b>>=amount;
+        else if(shiftType==2){bool negative=b&signBit;b>>=amount;if(negative)b|=mask^(mask>>amount);}
+        else b=((b>>amount)|(b<<(bits-amount)))&mask;
+    }
+    const auto value=kind==1?(a|b):kind==2?(a^b):(a&b);
+    return {value,{bool(value&signBit),value==0,false,false}};
+}
+bool conditionHolds(Flags f,unsigned cond) noexcept {
+    if(cond>15)return false;
+    bool yes=false;
+    switch(cond>>1){
+    case 0:yes=f.z;break;case 1:yes=f.c;break;case 2:yes=f.n;break;case 3:yes=f.v;break;
+    case 4:yes=f.c&&!f.z;break;case 5:yes=f.n==f.v;break;case 6:yes=!f.z&&f.n==f.v;break;
+    case 7:return true;
+    }
+    return (cond&1)?!yes:yes;
+}
 Translation translate(const std::vector<std::uint32_t>& words) {
     Translation t;
     if(words.empty() || words.size()>4096) {t.error="Expected 1..4096 instruction words";return t;}
@@ -48,7 +96,7 @@ Translation translate(const std::vector<std::uint32_t>& words) {
     auto target=[](std::size_t i,const Instruction& d){return std::int64_t(i)+d.displacement/4;};
     for(std::size_t i=0;i<words.size();++i) {
         auto d=decode(words[i]); decoded.push_back(d);
-        if(d.op==Op::unsupported||d.op==Op::svc||d.op==Op::ldr||d.op==Op::str||d.op==Op::bl||d.op==Op::blr||d.op==Op::br) {t.error="Unsupported word at index "+std::to_string(i);return t;}
+        if(d.op==Op::unsupported||d.op==Op::svc||d.op==Op::ldr||d.op==Op::str||d.op==Op::bl||d.op==Op::blr||d.op==Op::br||d.op==Op::adds||d.op==Op::subs||d.op==Op::bcond||d.op==Op::logical||d.op==Op::ldp||d.op==Op::stp) {t.error="Unsupported word at index "+std::to_string(i);return t;}
         if(d.op==Op::b||d.op==Op::cbz||d.op==Op::cbnz) {
             auto j=target(i,d);
             if(j<0||j>=static_cast<std::int64_t>(words.size())) {t.error="Branch outside translation region at index "+std::to_string(i);return t;}

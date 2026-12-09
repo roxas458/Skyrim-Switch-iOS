@@ -2,7 +2,7 @@
 #include <algorithm>
 using namespace port::startup_execution;
 int main(){
-    auto r=run();
+    auto r=run(256,FixtureMode::guest);
     if(!r.passed()||r.steps!=40||r.trace.size()!=40)return 1;
     if(r.calls!=2||r.maxDepth!=2||r.moduleTransitions!=2||r.stackValue!=41||r.x0!=42)return 2;
     if(std::none_of(r.trace.begin(),r.trace.end(),[](const auto& t){return t.phase=="entry"&&t.module=="sdk";}))return 3;
