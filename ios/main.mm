@@ -3,6 +3,7 @@
 #include "port/game_data.hpp"
 #include "port/native_fixture.hpp"
 #include "port/horizon.hpp"
+#include "port/graphics.hpp"
 
 @interface PortDelegate : UIResponder <UIApplicationDelegate>
 @property(nonatomic, strong) UIWindow *window;
@@ -13,6 +14,7 @@
     UIButton *_scanButton;
     UILabel *_fixtureStatus;
     UILabel *_horizonStatus;
+    UILabel *_graphicsStatus;
 }
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     (void)application; (void)options;
@@ -51,7 +53,13 @@
     UIButton *horizonButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [horizonButton setTitle:@"Run Horizon model test" forState:UIControlStateNormal];
     [horizonButton addTarget:self action:@selector(runHorizon) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, status, _fixtureStatus, fixtureButton, _horizonStatus, horizonButton, _dataStatus, _scanButton]];
+    _graphicsStatus = [UILabel new];
+    _graphicsStatus.numberOfLines = 0;
+    _graphicsStatus.textAlignment = NSTextAlignmentCenter;
+    UIButton *graphicsButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [graphicsButton setTitle:@"Run graphics model test" forState:UIControlStateNormal];
+    [graphicsButton addTarget:self action:@selector(runGraphics) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, status, _fixtureStatus, fixtureButton, _horizonStatus, horizonButton, _graphicsStatus, graphicsButton, _dataStatus, _scanButton]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 20;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -75,8 +83,15 @@
     [self.window makeKeyAndVisible];
     [self runFixture];
     [self runHorizon];
+    [self runGraphics];
     [self scanData];
     return YES;
+}
+- (void)runGraphics {
+    bool passed = false;
+    try { passed = port::graphics::selfTest(); } catch (...) {}
+    _graphicsStatus.text = passed ? @"Graphics model: PASS (no GPU rendering)" : @"Graphics model: FAIL";
+    _graphicsStatus.textColor = passed ? UIColor.systemGreenColor : UIColor.systemRedColor;
 }
 - (void)runHorizon {
     bool passed = false;

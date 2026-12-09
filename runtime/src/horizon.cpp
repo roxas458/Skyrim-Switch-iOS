@@ -38,13 +38,13 @@ Result Memory::protect(std::uint64_t address,std::uint64_t size,Permission permi
 Result Memory::read(std::uint64_t address,std::uint8_t* output,std::size_t count) const {
     if(count && !output) return Result::invalidArgument;
     if(!allowed(address,count,false)) return Result::invalidAddress;
-    if(count) std::memcpy(output,bytes_.data()+address-heapBase,count);
+    if(count) std::memcpy(output,bytes_.data()+(address-heapBase),count);
     return Result::success;
 }
 Result Memory::write(std::uint64_t address,const std::uint8_t* input,std::size_t count) {
     if(count && !input) return Result::invalidArgument;
     if(!allowed(address,count,true)) return Result::invalidAddress;
-    if(count) std::memcpy(bytes_.data()+address-heapBase,input,count);
+    if(count) std::memcpy(bytes_.data()+(address-heapBase),input,count);
     return Result::success;
 }
 Region Memory::query(std::uint64_t address) const {

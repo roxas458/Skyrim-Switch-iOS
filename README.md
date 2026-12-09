@@ -2,9 +2,9 @@
 
 Experimental compatibility-layer project targeting the Nintendo Switch edition of Skyrim on iOS. Independent of the PC-edition project.
 
-## 0.6.0 — Horizon OS Compatibility (prototype)
+## 0.7.0 — NVN Graphics Compatibility (foundation)
 
-This version builds a native iOS diagnostic shell, portable C++ runtime foundation, local game resource scanner and an NSO structural parser with analysis-only segment loading. It does **not** load or execute Skyrim or implement full Horizon OS or NVN. It includes a synthetic kernel model. A limited A64-to-C++ translator handles synthetic instruction regions. No game binaries, assets, firmware or keys are included. Use only legally obtained game data where permitted.
+This version builds a native iOS diagnostic shell, portable C++ runtime foundation, local game resource scanner and an NSO structural parser with analysis-only segment loading. It does **not** load or execute Skyrim or implement full Horizon OS or NVN. It includes synthetic kernel and backend-neutral graphics models. A limited A64-to-C++ translator handles synthetic instruction regions. No game binaries, assets, firmware or keys are included. Use only legally obtained game data where permitted.
 
 ## Build
 Host tests:
@@ -44,5 +44,8 @@ The host translator generates C++ during the build. The generated synthetic loop
 ## Horizon model
 The portable C++ model provides a bounded guest heap, per-page read/write permissions, region queries, event handles and a limited SVC-style dispatcher. The iOS app runs a synthetic self-test at startup and on demand. See docs/HORIZON.md. Internal result codes and register conventions are not the real Horizon ABI. No actual game calls have been handled.
 
+## Graphics compatibility foundation
+A portable resource manager provides bounded CPU-backed buffers and RGBA8 textures, checked uploads, resource lifetime management, render-pass command recording and validation of triangle draws. The iOS app runs a synthetic graphics model test. No proprietary NVN ABI, GPU command decoding, shader conversion or rendering is implemented. See docs/GRAPHICS.md.
+
 ## Next milestone
-0.7.0 — NVN Graphics Compatibility: prototype graphics resource and command models, with real rendering deferred to the Metal stage. Complete Horizon compatibility remains open.
+0.8.0 — Metal Rendering: connect the validated synthetic command list to an actual Metal backend and render a test triangle. Full NVN and Horizon compatibility remain open.
