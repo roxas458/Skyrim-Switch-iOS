@@ -18,7 +18,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   add_library(native_fixture STATIC runtime/src/native_fixture.cpp)
   target_include_directories(native_fixture PUBLIC runtime/include PRIVATE "${PORT_GENERATED_DIR}")
   add_executable(SkyrimSwitchIOS MACOSX_BUNDLE ios/main.mm ios/metal_backend.mm ios/input_screen.mm)
-  target_link_libraries(SkyrimSwitchIOS PRIVATE switch_runtime native_fixture "-framework UIKit" "-framework Foundation" "-framework Metal" "-framework CoreGraphics" "-framework AVFoundation" "-framework AVKit" "-framework CoreMedia" "-framework CoreVideo" "-framework GameController")
+  target_link_libraries(SkyrimSwitchIOS PRIVATE switch_runtime native_fixture "-framework UIKit" "-framework Foundation" "-framework Metal" "-framework CoreGraphics" "-framework AVFoundation" "-framework AVKit" "-framework CoreMedia" "-framework CoreVideo" "-framework GameController" "-framework QuartzCore")
   target_compile_options(SkyrimSwitchIOS PRIVATE -fobjc-arc)
   set_target_properties(SkyrimSwitchIOS PROPERTIES
     OBJCXX_STANDARD 17
