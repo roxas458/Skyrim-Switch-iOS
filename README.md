@@ -2,7 +2,7 @@
 
 Experimental compatibility-layer project targeting the Nintendo Switch edition of Skyrim on iOS. Independent of the PC-edition project.
 
-## 0.4.0 — ARM64 Static Recompilation (prototype)
+## 0.5.0 — Native iOS Runtime (synthetic fixture)
 
 This version builds a native iOS diagnostic shell, portable C++ runtime foundation, local game resource scanner and an NSO structural parser with analysis-only segment loading. It does **not** load or execute Skyrim or implement Horizon OS or NVN. A limited A64-to-C++ translator handles synthetic instruction regions. No game binaries, assets, firmware or keys are included. Use only legally obtained game data where permitted.
 
@@ -16,10 +16,14 @@ ctest --test-dir build -C Release --output-on-failure
 
 iOS (macOS with Xcode):
 ```sh
-cmake -S . -B build-ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
+cmake -S . -B build-host -DCMAKE_BUILD_TYPE=Release
+cmake --build build-host --target a64_translate --config Release
+mkdir -p generated
+./build-host/a64_translate --fixture "$PWD/generated/generated_a64.hpp"
+cmake -S . -B build-ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO -DPORT_GENERATED_HEADER="$PWD/generated/generated_a64.hpp"
 cmake --build build-ios --config Release
 ```
-The resulting unsigned app is not directly installable. Device signing and testing are separate steps. The first target device is iPhone 13.
+CI packages the resulting unsigned app as an IPA. It is not directly installable without valid signing. Device signing and testing are separate steps. The first target device is iPhone 13.
 
 ## Resource integration
 Use already accessible, lawfully obtained extracted resources only. On a signed device, open Files > On My iPhone > Skyrim Switch iOS > GameData, copy your resource directory (including nested RomFS/Data folders if present), then tap Scan GameData. The app scans locally and saves game-data-manifest.json in its Documents folder. No files are uploaded. On a host, after building, run:
@@ -34,5 +38,8 @@ After a host build, run `./build/nso_inspect /path/to/accessible/module` (Window
 ## A64 static translation prototype
 The host tool `a64_translate d2800060 d65f03c0` emits C++ for a small instruction region. It rejects unsupported words and out-of-region direct branches. Host CI compiles and runs a generated synthetic program. No real Skyrim code has been translated; no guest memory, system calls, ABI, dynamic linking or JIT. See docs/A64.md.
 
+## Native runtime self-test
+The host translator generates C++ during the build. The generated synthetic loop is compiled into both the host test and the iOS app; no code is generated or loaded at runtime. The app runs the test on startup and exposes Run ARM64 self-test. Expected X0=0, X1=42 and PASS. A JSON report is saved as native-runtime-report.json in Documents. A successful CI build does not prove execution on an actual iPhone; obtain the report from a signed test installation before claiming device validation. The synthetic fixture is not Skyrim code.
+
 ## Next milestone
-0.5.0 — Native iOS Runtime: integrate the generated synthetic fixture into the native app and validate on-device execution.
+0.6.0 — Horizon OS Compatibility: begin portable service and guest-memory models using synthetic tests.

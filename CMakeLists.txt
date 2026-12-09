@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(SkyrimSwitchIOS VERSION 0.4.0 LANGUAGES CXX)
+project(SkyrimSwitchIOS VERSION 0.5.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -10,8 +10,15 @@ target_compile_definitions(switch_runtime PRIVATE PORT_VERSION="${PROJECT_VERSIO
 
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   enable_language(OBJCXX)
+  set(PORT_GENERATED_HEADER "" CACHE FILEPATH "A64 fixture header produced by the native host translator")
+  if(NOT EXISTS "${PORT_GENERATED_HEADER}")
+    message(FATAL_ERROR "Generate the fixture using the host a64_translate tool and pass -DPORT_GENERATED_HEADER=/absolute/path/generated_a64.hpp")
+  endif()
+  get_filename_component(PORT_GENERATED_DIR "${PORT_GENERATED_HEADER}" DIRECTORY)
+  add_library(native_fixture STATIC runtime/src/native_fixture.cpp)
+  target_include_directories(native_fixture PUBLIC runtime/include PRIVATE "${PORT_GENERATED_DIR}")
   add_executable(SkyrimSwitchIOS MACOSX_BUNDLE ios/main.mm)
-  target_link_libraries(SkyrimSwitchIOS PRIVATE switch_runtime "-framework UIKit" "-framework Foundation")
+  target_link_libraries(SkyrimSwitchIOS PRIVATE switch_runtime native_fixture "-framework UIKit" "-framework Foundation")
   target_compile_options(SkyrimSwitchIOS PRIVATE -fobjc-arc)
   set_target_properties(SkyrimSwitchIOS PROPERTIES
     OBJCXX_STANDARD 17
@@ -40,7 +47,10 @@ else()
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated_a64.hpp"
     COMMAND a64_translate --fixture "${CMAKE_CURRENT_BINARY_DIR}/generated_a64.hpp"
     DEPENDS a64_translate VERBATIM)
-  add_executable(a64_generated_tests tests/a64_generated_tests.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated_a64.hpp")
+  add_library(native_fixture STATIC runtime/src/native_fixture.cpp "${CMAKE_CURRENT_BINARY_DIR}/generated_a64.hpp")
+  target_include_directories(native_fixture PUBLIC runtime/include PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+  add_executable(a64_generated_tests tests/a64_generated_tests.cpp)
+  target_link_libraries(a64_generated_tests PRIVATE native_fixture)
   target_include_directories(a64_generated_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
   add_test(NAME a64_generated_execution COMMAND a64_generated_tests)
   add_executable(game_data_scan tools/game_data_scan.cpp)

@@ -1,4 +1,4 @@
-name: ARM64 static translation validation
+name: Native iOS runtime validation
 on:
   push:
     branches: [main]
@@ -19,16 +19,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: xcodebuild -version
-      - run: cmake -S . -B build-ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
+      - name: Build native host translator
+        run: |
+          cmake -S . -B build-host -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-host --target a64_translate --config Release
+          mkdir -p generated
+          ./build-host/a64_translate --fixture "$PWD/generated/generated_a64.hpp"
+      - run: cmake -S . -B build-ios -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO -DPORT_GENERATED_HEADER=${{ github.workspace }}/generated/generated_a64.hpp
       - run: cmake --build build-ios --config Release
       - name: Package unsigned diagnostic app
         run: |
           app="$(find build-ios -type d -name SkyrimSwitchIOS.app -print -quit)"
           test -n "$app"
           file "$app/SkyrimSwitchIOS"
-          ditto -c -k --keepParent "$app" SkyrimSwitchIOS-0.4.0-unsigned.zip
+          lipo -verify_arch arm64 "$app/SkyrimSwitchIOS"
+          mkdir -p package/Payload
+          ditto "$app" package/Payload/SkyrimSwitchIOS.app
+          (cd package && ditto -c -k --keepParent Payload ../SkyrimSwitchIOS-0.5.0-unsigned.ipa)
       - uses: actions/upload-artifact@v4
         with:
-          name: SkyrimSwitchIOS-0.4.0-unsigned
-          path: SkyrimSwitchIOS-0.4.0-unsigned.zip
+          name: SkyrimSwitchIOS-0.5.0-unsigned
+          path: SkyrimSwitchIOS-0.5.0-unsigned.ipa
           if-no-files-found: error

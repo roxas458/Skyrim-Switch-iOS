@@ -1,9 +1,10 @@
-#include "generated_a64.hpp"
-using namespace translated_a64;
-int main(){
-    State s; s.x[30]=0x1234;s.x[1]=~0ULL;
-    if(run(s,2)!=Status::budget_exhausted||s.x[0]!=2||s.pc!=8)return 1;
-    if(run(s,20)!=Status::returned||s.x[0]!=0||s.x[1]!=42||s.returnTarget!=0x1234)return 2;
-    s.pc=3;if(run(s,1)!=Status::invalid_pc)return 3;
+#include "port/native_fixture.hpp"
+#include <iostream>
+int main() {
+    auto report=port::runNativeFixture();
+    auto json=port::nativeFixtureJson(report);
+    std::cout<<json;
+    if(!report.passed())return 1;
+    if(json.find("\"passed\": true")==std::string::npos || json.find("\"game_execution\": false")==std::string::npos)return 2;
     return 0;
 }

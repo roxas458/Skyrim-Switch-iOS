@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #include "port/runtime.hpp"
 #include "port/game_data.hpp"
+#include "port/native_fixture.hpp"
 
 @interface PortDelegate : UIResponder <UIApplicationDelegate>
 @property(nonatomic, strong) UIWindow *window;
@@ -9,6 +10,7 @@
     port::Runtime _runtime;
     UILabel *_dataStatus;
     UIButton *_scanButton;
+    UILabel *_fixtureStatus;
 }
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     (void)application; (void)options;
@@ -34,22 +36,55 @@
     _scanButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [_scanButton setTitle:@"Scan GameData" forState:UIControlStateNormal];
     [_scanButton addTarget:self action:@selector(scanData) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, status, _dataStatus, _scanButton]];
+    _fixtureStatus = [UILabel new];
+    _fixtureStatus.numberOfLines = 0;
+    _fixtureStatus.textAlignment = NSTextAlignmentCenter;
+    _fixtureStatus.font = [UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightRegular];
+    UIButton *fixtureButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [fixtureButton setTitle:@"Run ARM64 self-test" forState:UIControlStateNormal];
+    [fixtureButton addTarget:self action:@selector(runFixture) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, status, _fixtureStatus, fixtureButton, _dataStatus, _scanButton]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 20;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [controller.view addSubview:stack];
+    UIScrollView *scroll = [UIScrollView new];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [controller.view addSubview:scroll];
+    [scroll addSubview:stack];
     UILayoutGuide *safe = controller.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [stack.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor],
-        [stack.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
-        [stack.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:20],
-        [stack.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-20]
+        [scroll.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:24],
+        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-24],
+        [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:20],
+        [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-20],
+        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-40]
     ]];
     self.window.rootViewController = controller;
     [self.window makeKeyAndVisible];
+    [self runFixture];
     [self scanData];
     return YES;
+}
+- (void)runFixture {
+    try {
+        auto result = port::runNativeFixture();
+        auto json = port::nativeFixtureJson(result);
+        NSURL *docs = [[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+        NSURL *output = [docs URLByAppendingPathComponent:@"native-runtime-report.json"];
+        NSData *bytes = [NSData dataWithBytes:json.data() length:json.size()];
+        BOOL saved = output && [bytes writeToURL:output options:NSDataWritingAtomic error:nil];
+        _fixtureStatus.textColor = result.passed() ? UIColor.systemGreenColor : UIColor.systemRedColor;
+        _fixtureStatus.text = [NSString stringWithFormat:@"ARM64 synthetic test: %@\nX0=%llu  X1=%llu\n%@",
+            result.passed() ? @"PASS" : @"FAIL", (unsigned long long)result.x0, (unsigned long long)result.x1,
+            saved ? @"Report saved in Files" : @"Report not saved"];
+    } catch (...) {
+        _fixtureStatus.text = @"ARM64 self-test failed";
+        _fixtureStatus.textColor = UIColor.systemRedColor;
+    }
 }
 - (void)scanData {
     _scanButton.enabled = NO;
