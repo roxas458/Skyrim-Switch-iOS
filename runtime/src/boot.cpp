@@ -3,6 +3,8 @@
 #include <fstream>
 #include <sstream>
 #include <map>
+#include <set>
+#include <limits>
 #include <cstdint>
 namespace port::boot {
 namespace {
@@ -31,7 +33,8 @@ bool moduleName(const std::string& n){
     return n.size()>4&&n.substr(n.size()-4)==".nso";
 }
 }
-Module inspect(const nso::Bytes& file){
+Module inspect(const nso::Bytes& file,nso::Bytes* relocated){
+    if(relocated)relocated->clear();
     Module m;
     auto h=nso::inspect(file,file.size());
     if(!h){m.detail=h.error;return m;}
@@ -64,7 +67,7 @@ Module inspect(const nso::Bytes& file){
         auto tag=get(b,p,8),value=get(b,p+8,8);
         if(tag==0){terminated=true;break;}
         if(tag==1)needed.push_back(value);
-        else if(tag==2||tag==5||tag==7||tag==8||tag==9||tag==10||tag==20||tag==23){
+        else if(tag==2||tag==4||tag==5||tag==6||tag==7||tag==8||tag==9||tag==10||tag==11||tag==14||tag==17||tag==18||tag==19||tag==20||tag==23||tag==35||tag==36||tag==37||tag==0x6ffffef5){
             if(!tags.emplace(tag,value).second){m.detail="Duplicate dynamic metadata";return m;}
         }
     }
@@ -89,7 +92,78 @@ Module inspect(const nso::Bytes& file){
         if(!tags.count(23)||!tags.count(20)||tags[20]!=7||tags[2]%24||!mapped(h.header,tags[23],tags[2])){m.detail="Invalid or unsupported PLT relocation metadata";return m;}
         m.pltRelaCount=tags[2]/24;
     }
-    m.dynamicValid=true;m.detail="Metadata parsed; relocations not applied; dependencies not resolved";return m;
+    m.dynamicValid=true;
+    auto stringAt=[&](std::uint64_t offset,std::string& value){
+        value.clear();
+        if(!tags.count(5)||!tags.count(10)||offset>=tags[10]||!mapped(h.header,tags[5],tags[10]))return false;
+        for(auto i=offset;i<tags[10]&&i-offset<256;++i){auto c=b[tags[5]+i];if(!c)return true;value+=char(c);}
+        return false;
+    };
+    if(tags.count(14)&&!stringAt(tags[14],m.soname)){m.detail="Invalid SONAME";return m;}
+    if(tags.count(4)){
+        auto pos=tags[4];
+        if(!mapped(h.header,pos,8)){m.detail="Invalid SysV hash header";return m;}
+        auto buckets=get(b,pos,4),chains=get(b,pos+4,4);
+        if(!buckets||!chains||buckets>1000000||chains>1000000||!mapped(h.header,pos,8+4*(buckets+chains))||
+           !tags.count(6)||!tags.count(11)||tags[11]!=24||!mapped(h.header,tags[6],chains*24)){
+            m.detail="Invalid SysV hash or symbol table";return m;
+        }
+        m.symbolTableKnown=true;m.symbolCount=chains;
+    }
+    if(m.relaCount+m.pltRelaCount>1000000){m.detail="Relocation count exceeds budget";return m;}
+    if(tags.count(18)&&tags[18])++m.unsupported; // REL, not RELA
+    if(tags.count(35)&&tags[35])++m.unsupported; // RELR
+    const auto& data=h.header.segments[2];
+    constexpr std::uint64_t guestBase=0x40000000;
+    std::set<std::uint64_t> targets;
+    std::set<std::string> imports;
+    struct Patch {std::uint64_t offset,value;bool relative;};
+    std::vector<Patch> patches;
+    auto addSigned=[](std::uint64_t base,std::uint64_t bits,std::uint64_t& result){
+        if(bits>>63){auto magnitude=~bits+1;if(magnitude>base)return false;result=base-magnitude;}
+        else{if(bits>std::numeric_limits<std::uint64_t>::max()-base)return false;result=base+bits;}
+        return true;
+    };
+    auto table=[&](std::uint64_t offset,std::uint64_t count){
+        for(std::uint64_t i=0;i<count;++i){
+            auto p=offset+i*24, dest=get(b,p,8),info=get(b,p+8,8),addend=get(b,p+16,8);
+            auto type=static_cast<std::uint32_t>(info),symbol=static_cast<std::uint32_t>(info>>32);
+            if(type==0)continue;
+            if(type!=1027&&type!=257&&type!=1025&&type!=1026){++m.unsupported;continue;}
+            if(dest%8||!contains(data.memoryOffset,std::uint64_t(data.memorySize)+h.header.bssSize,dest,8)||!targets.insert(dest).second){
+                m.detail="Invalid or duplicate relocation destination";return false;
+            }
+            std::uint64_t value=0;
+            if(type==1027){
+                if(symbol||!addSigned(guestBase,addend,value)){m.detail="Invalid RELATIVE relocation";return false;}
+                patches.push_back({dest,value,true});continue;
+            }
+            if(!m.symbolTableKnown){++m.unresolved;continue;}
+            if(symbol>=m.symbolCount){m.detail="Relocation symbol index outside table";return false;}
+            auto sym=tags[6]+std::uint64_t(symbol)*24;
+            auto nameOffset=get(b,sym,4),infoByte=get(b,sym+4,1),section=get(b,sym+6,2),symValue=get(b,sym+8,8);
+            std::string name;
+            if(!stringAt(nameOffset,name)){m.detail="Invalid relocation symbol name";return false;}
+            // Only defined local symbols are resolved here. Global interposition,
+            // weak symbols, TLS and IFUNC require a real linker.
+            if(!section||(infoByte>>4)!=0||(infoByte&15)>2||section>=0xff00||!mapped(h.header,symValue,1)){
+                ++m.unresolved;if(!name.empty()&&imports.size()<4096)imports.insert(name);continue;
+            }
+            if(!addSigned(guestBase+symValue,addend,value)){m.detail="Symbol relocation overflow";return false;}
+            patches.push_back({dest,value,false});
+        }
+        return true;
+    };
+    if((m.relaCount&&!table(tags[7],m.relaCount))||(m.pltRelaCount&&!table(tags[23],m.pltRelaCount)))return m;
+    for(auto& patch:patches){
+        put(b,patch.offset,patch.value,8);
+        if(patch.relative)++m.relativeApplied;else ++m.localApplied;
+    }
+    m.imports.assign(imports.begin(),imports.end());
+    m.relocationValid=true;
+    if(relocated)*relocated=std::move(b);
+    m.detail="Analysis-only relocations; full symbol binding and game execution unavailable";
+    return m;
 }
 Inventory scan(const std::filesystem::path& root){
     Inventory out;std::error_code ec;
@@ -117,6 +191,9 @@ Inventory scan(const std::filesystem::path& root){
     }
     if(ec)out.complete=false;
     std::sort(out.modules.begin(),out.modules.end(),[](auto& a,auto& b){return a.name<b.name;});
+    std::set<std::string> names;
+    for(auto& m:out.modules)if(m.dynamicValid){names.insert(m.name);if(!m.soname.empty())names.insert(m.soname);}
+    for(auto& m:out.modules)for(auto& n:m.needed)if(!names.count(n))m.missingDependencies.push_back(n);
     return out;
 }
 std::string json(const Inventory& out){
@@ -127,10 +204,14 @@ std::string json(const Inventory& out){
         s<<"\n{\"name\":"<<quote(m.name)<<",\"detail\":"<<quote(m.detail)<<",\"header_valid\":"<<m.headerValid
          <<",\"mod0\":"<<m.mod0<<",\"dynamic_valid\":"<<m.dynamicValid<<",\"image_bytes\":"<<m.imageBytes
          <<",\"entry_branch\":"<<m.entryBranch<<",\"entry_candidate\":"<<m.entryCandidate<<",\"mod0_offset\":"<<m.mod0Offset
-         <<",\"dynamic_offset\":"<<m.dynamicOffset<<",\"rela_count\":"<<m.relaCount<<",\"plt_rela_count\":"<<m.pltRelaCount<<",\"needed\":[";
-        bool firstName=true;for(auto& n:m.needed){if(!firstName)s<<',';firstName=false;s<<quote(n);}s<<"]}";
+         <<",\"dynamic_offset\":"<<m.dynamicOffset<<",\"rela_count\":"<<m.relaCount<<",\"plt_rela_count\":"<<m.pltRelaCount
+         <<",\"relocation_valid\":"<<m.relocationValid<<",\"symbol_table_known\":"<<m.symbolTableKnown
+         <<",\"symbol_count\":"<<m.symbolCount<<",\"relative_applied\":"<<m.relativeApplied
+         <<",\"local_applied\":"<<m.localApplied<<",\"unresolved\":"<<m.unresolved<<",\"unsupported\":"<<m.unsupported
+         <<",\"soname\":"<<quote(m.soname)<<",\"needed\":[";
+        bool firstName=true;for(auto& n:m.needed){if(!firstName)s<<',';firstName=false;s<<quote(n);}s<<"],\"missing_dependencies\":[";firstName=true;for(auto& n:m.missingDependencies){if(!firstName)s<<',';firstName=false;s<<quote(n);}s<<"],\"imports\":[";firstName=true;for(auto& n:m.imports){if(!firstName)s<<',';firstName=false;s<<quote(n);}s<<"]}";
     }
-    s<<"\n],\n\"boot_blockers\":[\"real_game_module_validation\",\"relocation_application\",\"symbol_and_import_resolution\",\"startup_ABI_and_TLS\",\"CPU_and_Horizon_coverage\",\"NVN_and_engine_integration\",\"device_validation\"]\n}\n";return s.str();
+    s<<"\n],\n\"boot_blockers\":[\"real_game_module_validation\",\"full_relocation_application\",\"symbol_and_import_resolution\",\"startup_ABI_and_TLS\",\"CPU_and_Horizon_coverage\",\"NVN_and_engine_integration\",\"device_validation\"]\n}\n";return s.str();
 }
 nso::Bytes fixture(){
     // Original synthetic module: TEXT + RODATA + DATA, no copyrighted code.
@@ -145,6 +226,22 @@ nso::Bytes fixture(){
     const char name[]="libfixture.so";for(unsigned i=0;i<sizeof(name);++i)b[0x141+i]=name[i];
     const std::uint64_t pairs[][2]={{1,1},{5,0x1000},{10,0x20},{7,0x2080},{8,24},{9,24},{0,0}};
     for(unsigned i=0;i<7;++i){put(b,0x160+16*i,pairs[i][0],8);put(b,0x168+16*i,pairs[i][1],8);}
+    // Valid RELATIVE relocation into DATA, away from metadata.
+    put(b,0x1e0,0x20f0,8);put(b,0x1e8,1027,8);put(b,0x1f0,0x20,8);
+    return b;
+}
+nso::Bytes relocationFixture(){
+    auto b=fixture();b.resize(0x160+0x300,0);
+    put(b,0x38,0x300);put(b,0x68,0x300);
+    // Dynamic table at DATA start; strings in RODATA, symbols and RELA in DATA.
+    const std::uint64_t pairs[][2]={{1,1},{5,0x1000},{10,0x20},{6,0x2100},{11,24},{4,0x2180},{7,0x2200},{8,72},{9,24},{0,0}};
+    for(unsigned i=0;i<10;++i){put(b,0x160+16*i,pairs[i][0],8);put(b,0x168+16*i,pairs[i][1],8);}
+    // 3 symbols: null, local defined object, undefined global import.
+    put(b,0x260+24,1);b[0x260+28]=1;put(b,0x260+30,1,2);put(b,0x260+32,0x22e0,8);
+    put(b,0x260+48,1);b[0x260+52]=0x12;
+    put(b,0x2e0,1);put(b,0x2e4,3);
+    const std::uint64_t rel[][3]={{0x22e0,1027,0x20},{0x22e8,(1ull<<32)|257,4},{0x22f0,(2ull<<32)|1025,0}};
+    for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j)put(b,0x360+24*i+8*j,rel[i][j],8);
     return b;
 }
 }

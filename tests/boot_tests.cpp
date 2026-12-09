@@ -18,6 +18,6 @@ int main(){
     {std::ofstream o(root/"main",std::ios::binary);o.write(reinterpret_cast<const char*>(f.data()),f.size());}
     {std::ofstream o(root/"ignore.txt");o<<"not a module";}
     auto scanResult=scan(root);std::filesystem::remove_all(root,ec);
-    if(!scanResult.rootValid||!scanResult.complete||!scanResult.mainPresent||scanResult.modules.size()!=1||!scanResult.modules[0].dynamicValid)return 9;
+    if(!scanResult.rootValid||!scanResult.complete||!scanResult.mainPresent||scanResult.modules.size()!=1||!scanResult.modules[0].dynamicValid||scanResult.modules[0].missingDependencies!=std::vector<std::string>{"libfixture.so"})return 9;
     return 0;
 }
