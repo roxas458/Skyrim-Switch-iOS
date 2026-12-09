@@ -13,6 +13,7 @@
 #import "input_screen.hpp"
 #include "port/integration.hpp"
 #include "port/boot.hpp"
+#include "port/audit.hpp"
 #include "port/startup_execution.hpp"
 
 @interface PortDelegate : UIResponder <UIApplicationDelegate, AVAudioPlayerDelegate>
@@ -127,7 +128,7 @@
     _bootStatus=[UILabel new];_bootStatus.numberOfLines=0;_bootStatus.textAlignment=NSTextAlignmentCenter;
     _bootStatus.text=@"Boot blocked. Place accessible NSO modules in Files → Skyrim Switch iOS → Modules.";
     _bootButton=[UIButton buttonWithType:UIButtonTypeSystem];
-    [_bootButton setTitle:@"Inspect boot modules" forState:UIControlStateNormal];
+    [_bootButton setTitle:@"Audit local modules" forState:UIControlStateNormal];
     [_bootButton addTarget:self action:@selector(inspectBoot) forControlEvents:UIControlEventTouchUpInside];
     NSURL *bootDocs=[[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
     if(bootDocs)[[NSFileManager defaultManager] createDirectoryAtURL:[bootDocs URLByAppendingPathComponent:@"Modules" isDirectory:YES] withIntermediateDirectories:YES attributes:nil error:nil];
@@ -193,11 +194,15 @@
                 NSURL *docs=[[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
                 NSURL *root=[docs URLByAppendingPathComponent:@"Modules" isDirectory:YES];
                 if(root) {
-                    auto result=port::boot::scan(std::filesystem::path(root.fileSystemRepresentation));
+                    auto audit=port::audit::scan(std::filesystem::path(root.fileSystemRepresentation));
+                    auto& result=audit.boot;
                     auto json=port::boot::json(result);
+                    auto auditJson=port::audit::json(audit);
+                    NSData *auditBytes=[NSData dataWithBytes:auditJson.data() length:auditJson.size()];
+                    BOOL auditSaved=[auditBytes writeToURL:[docs URLByAppendingPathComponent:@"compatibility-audit.json"] atomically:YES];
                     NSData *bytes=[NSData dataWithBytes:json.data() length:json.size()];
                     BOOL saved=[bytes writeToURL:[docs URLByAppendingPathComponent:@"boot-report.json"] atomically:YES];
-                    message=[NSString stringWithFormat:@"Boot blocked — %lu modules\nMain header: %@\n%@",(unsigned long)result.modules.size(),result.mainPresent?@"found":@"missing or invalid",saved?@"boot-report.json saved":@"Report not saved"];
+                    message=[NSString stringWithFormat:@"Boot blocked — %lu modules\nTEXT words: %llu · Unknown: %llu\nScan: %@\n%@ · %@",(unsigned long)result.modules.size(),(unsigned long long)audit.words,(unsigned long long)audit.unknown,audit.complete?@"complete":@"partial or empty",saved?@"Boot report saved":@"Boot report not saved",auditSaved?@"Audit saved":@"Audit not saved"];
                 }
             }catch(...){}
             dispatch_async(dispatch_get_main_queue(), ^{self->_bootStatus.text=message;self->_bootButton.enabled=YES;});

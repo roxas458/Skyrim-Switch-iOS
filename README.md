@@ -2,7 +2,7 @@
 
 Experimental compatibility-layer project targeting the Nintendo Switch edition of Skyrim on iOS. Independent of the PC-edition project.
 
-## 0.12.9 — ARM64 Logical Immediate & Extended Registers (synthetic)
+## 0.12.10 — Real Module Compatibility Audit
 
 This version builds a native iOS diagnostic shell, portable C++ runtime foundation, local game resource scanner and an NSO structural parser with analysis-only segment loading. It does **not** load or execute Skyrim or implement full Horizon OS or NVN. It includes synthetic kernel and backend-neutral graphics models. A limited A64-to-C++ translator handles synthetic instruction regions. No game binaries, assets, firmware or keys are included. Use only legally obtained game data where permitted.
 
@@ -71,4 +71,11 @@ The report now checks DT_INIT and relocated DT_INIT_ARRAY addresses against modu
 Run ./build/rtld_probe or tap Run synthetic RTLD test in the iOS app. Project-owned main/sdk/rtld fixtures are linked into bounded non-executable byte images; the runner uses the startup plan, checked guest memory and shared A64 decoder to interpret four constructor calls and a test RTLD entry. Expected X0=42, stack value=41. The default fixture now makes two nested calls across rtld/sdk via a relocated DATA slot, with a register-indirect branch; expected 54 instructions, depth two and two module transitions. The default fixture now validates logical immediate masks, extended-register arithmetic, conditional select variants and bit-test branches. The prior integer fixture remains a regression test. The previous addressing fixture remains a regression test. The 53-instruction NZCV scenario remains a regression test. The 40-instruction fixture remains a regression test. The prior 19-instruction fixture remains a regression test. The JSON report records instruction trace, failures and game_booted=false. Imported modules remain static-analysis only. Real RTLD, TLS, ABI and Creation Engine are not implemented.
 
 ## Next milestone
-0.12.10 — Real Module Compatibility Audit: collect a local boot-report.json and bounded instruction inventory from legally accessible original modules, then prioritize observed blockers. Do not treat synthetic execution as game boot. Actual game metadata is still needed. Gameplay milestones remain gated on genuine boot.
+0.12.11 — Audit-driven compatibility fixes: prioritize observed instruction and linkage gaps after receiving a real local report. No original modules have been audited yet. Actual game metadata is still needed. Gameplay milestones remain gated on genuine boot.
+
+## Local compatibility audit
+Use only already accessible, lawfully obtained NSO files. On Windows download the Windows-Audit artifact from a successful Actions run, extract module_audit.exe, then run in Command Prompt:
+```bat
+module_audit.exe "C:\path\to\modules" compatibility-audit.json
+```
+On iOS, put accessible NSO modules in Documents/Modules, tap Audit local modules, and retrieve compatibility-audit.json and boot-report.json through Files. Reports remain local unless you choose to share them. No original files are included or uploaded. Without arguments the CLI audits synthetic fixtures. A nonzero exit may still produce a useful partial report. The audit summarizes decoder recognition, unrecognized major opcode groups, candidate SVC IDs, and existing module/import/relocation/startup diagnostics. Decoder recognition is not execution coverage or percent playable; static SVC words are not observed service calls. File identity is not verified. Limits are 128 MiB per file/image, 8 million words per module and 16 million overall. Only the prefix of TEXT is scanned if truncated. See docs/AUDIT.md.

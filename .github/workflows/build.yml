@@ -1,4 +1,4 @@
-name: ARM64 logical and extended register validation
+name: Real module compatibility audit validation
 on:
   push:
     branches: [main]
@@ -17,6 +17,7 @@ jobs:
       - run: ./build/engine_probe
       - run: ./build/boot_probe
       - run: ./build/rtld_probe
+      - run: ./build/module_audit
   ios:
     runs-on: macos-15
     steps:
@@ -38,9 +39,23 @@ jobs:
           lipo "$app/SkyrimSwitchIOS" -verify_arch arm64
           mkdir -p package/Payload
           ditto "$app" package/Payload/SkyrimSwitchIOS.app
-          (cd package && ditto -c -k --keepParent Payload ../SkyrimSwitchIOS-0.12.9-unsigned.ipa)
+          (cd package && ditto -c -k --keepParent Payload ../SkyrimSwitchIOS-0.12.10-unsigned.ipa)
       - uses: actions/upload-artifact@v4
         with:
-          name: SkyrimSwitchIOS-0.12.9-unsigned
-          path: SkyrimSwitchIOS-0.12.9-unsigned.ipa
+          name: SkyrimSwitchIOS-0.12.10-unsigned
+          path: SkyrimSwitchIOS-0.12.10-unsigned.ipa
+          if-no-files-found: error
+
+  windows-audit:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -A x64
+      - run: cmake --build build --config Release --target module_audit audit_tests
+      - run: ctest --test-dir build -C Release -R module_audit_validation --output-on-failure
+      - run: ./build/Release/module_audit.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SkyrimSwitchIOS-0.12.10-Windows-Audit
+          path: build/Release/module_audit.exe
           if-no-files-found: error

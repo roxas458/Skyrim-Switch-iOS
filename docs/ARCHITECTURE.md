@@ -17,3 +17,5 @@ A successful CI build establishes compilation only, not game compatibility. No d
 - Integer execution: shifted register ADD/SUB and flag-setting forms, MADD/MSUB, UDIV/SDIV, variable shifts, UBFM/SBFM/BFM and CSEL in the linked synthetic interpreter. No complete CPU or engine compatibility.
 
 - Logical immediate and extended registers: bounded ARM64 bitmask decoding, extended-register ADD/SUB with flags, TBZ/TBNZ and CSEL/CSINC/CSINV/CSNEG in the linked synthetic interpreter.
+
+- Compatibility audit: local bounded TEXT word inventory and candidate SVC IDs combined with linker/startup metadata. No runtime execution, authenticity check or game compatibility percentage.
