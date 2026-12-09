@@ -1,9 +1,15 @@
 #pragma once
 #include "port/nso.hpp"
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 namespace port::boot {
+struct Export { std::string name; std::uint64_t offset=0; };
+struct LinkContext {
+    std::uint64_t base=0x40000000;
+    std::map<std::string,std::uint64_t> symbols;
+};
 struct Module {
     std::string name, detail;
     bool headerValid=false, mod0=false, dynamicValid=false, entryBranch=false;
@@ -13,9 +19,12 @@ struct Module {
     bool relocationValid=false, symbolTableKnown=false;
     std::uint64_t symbolCount=0, relativeApplied=0, localApplied=0, unresolved=0, unsupported=0;
     std::vector<std::string> needed, missingDependencies, imports;
+    std::vector<Export> exports;
+    std::uint64_t plannedBase=0, externalApplied=0;
+    bool exportsComplete=false, linkAttempted=false;
 };
 // Optional output is a non-executable analysis copy; never a runnable image.
-Module inspect(const nso::Bytes& file, nso::Bytes* relocated=nullptr);
+Module inspect(const nso::Bytes& file, nso::Bytes* relocated=nullptr,const LinkContext* context=nullptr);
 struct Inventory {
     bool rootValid=false, complete=false, mainPresent=false;
     std::vector<Module> modules;
@@ -24,4 +33,7 @@ Inventory scan(const std::filesystem::path& directory);
 std::string json(const Inventory& inventory);
 nso::Bytes fixture();
 nso::Bytes relocationFixture();
+struct NamedModule { std::string name; nso::Bytes file; };
+Inventory linkModules(const std::vector<NamedModule>& modules);
+std::vector<NamedModule> linkerFixture();
 }

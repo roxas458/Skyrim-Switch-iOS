@@ -6,6 +6,7 @@
 #include <set>
 #include <limits>
 #include <cstdint>
+#include <functional>
 namespace port::boot {
 namespace {
 constexpr std::uint64_t cap=128ull*1024*1024;
@@ -33,9 +34,11 @@ bool moduleName(const std::string& n){
     return n.size()>4&&n.substr(n.size()-4)==".nso";
 }
 }
-Module inspect(const nso::Bytes& file,nso::Bytes* relocated){
+Module inspect(const nso::Bytes& file,nso::Bytes* relocated,const LinkContext* context){
     if(relocated)relocated->clear();
     Module m;
+    m.linkAttempted=context!=nullptr;
+    m.plannedBase=context?context->base:0;
     auto h=nso::inspect(file,file.size());
     if(!h){m.detail=h.error;return m;}
     m.headerValid=true;m.imageBytes=h.header.imageSize;
@@ -110,14 +113,27 @@ Module inspect(const nso::Bytes& file,nso::Bytes* relocated){
         }
         m.symbolTableKnown=true;m.symbolCount=chains;
     }
+    if(m.symbolTableKnown) {
+        m.exportsComplete=true;
+        for(std::uint64_t i=1;i<m.symbolCount;++i){
+            auto sym=tags[6]+i*24;
+            auto info=get(b,sym+4,1),visibility=get(b,sym+5,1)&3,section=get(b,sym+6,2),value=get(b,sym+8,8);
+            if((info>>4)!=1||(info&15)>2||visibility!=0||!section||section>=0xff00||!mapped(h.header,value,1))continue;
+            std::string name;
+            if(!stringAt(get(b,sym,4),name)||name.empty()){m.detail="Invalid export name";m.exportsComplete=false;return m;}
+            if(m.exports.size()>=16384){m.exportsComplete=false;break;}
+            m.exports.push_back({std::move(name),value});
+        }
+    }
     if(m.relaCount+m.pltRelaCount>1000000){m.detail="Relocation count exceeds budget";return m;}
     if(tags.count(18)&&tags[18])++m.unsupported; // REL, not RELA
     if(tags.count(35)&&tags[35])++m.unsupported; // RELR
     const auto& data=h.header.segments[2];
-    constexpr std::uint64_t guestBase=0x40000000;
+    const std::uint64_t guestBase=context?context->base:0x40000000;
+    if(guestBase>std::numeric_limits<std::uint64_t>::max()-m.imageBytes){m.detail="Invalid planned base";return m;}
     std::set<std::uint64_t> targets;
     std::set<std::string> imports;
-    struct Patch {std::uint64_t offset,value;bool relative;};
+    struct Patch {std::uint64_t offset,value;bool relative;bool external=false;};
     std::vector<Patch> patches;
     auto addSigned=[](std::uint64_t base,std::uint64_t bits,std::uint64_t& result){
         if(bits>>63){auto magnitude=~bits+1;if(magnitude>base)return false;result=base-magnitude;}
@@ -144,6 +160,15 @@ Module inspect(const nso::Bytes& file,nso::Bytes* relocated){
             auto nameOffset=get(b,sym,4),infoByte=get(b,sym+4,1),section=get(b,sym+6,2),symValue=get(b,sym+8,8);
             std::string name;
             if(!stringAt(nameOffset,name)){m.detail="Invalid relocation symbol name";return false;}
+            // Resolve ordinary undefined global symbols only in the explicit
+            // dependency scope supplied by the analysis planner.
+            if(context&&!section&&(infoByte>>4)==1&&(infoByte&15)<=2&&(get(b,sym+5,1)&3)==0){
+                auto binding=context->symbols.find(name);
+                if(binding!=context->symbols.end()){
+                    if(!addSigned(binding->second,addend,value)){m.detail="External relocation overflow";return false;}
+                    patches.push_back({dest,value,false,true});continue;
+                }
+            }
             // Only defined local symbols are resolved here. Global interposition,
             // weak symbols, TLS and IFUNC require a real linker.
             if(!section||(infoByte>>4)!=0||(infoByte&15)>2||section>=0xff00||!mapped(h.header,symValue,1)){
@@ -157,13 +182,100 @@ Module inspect(const nso::Bytes& file,nso::Bytes* relocated){
     if((m.relaCount&&!table(tags[7],m.relaCount))||(m.pltRelaCount&&!table(tags[23],m.pltRelaCount)))return m;
     for(auto& patch:patches){
         put(b,patch.offset,patch.value,8);
-        if(patch.relative)++m.relativeApplied;else ++m.localApplied;
+        if(patch.relative)++m.relativeApplied;else if(patch.external)++m.externalApplied;else ++m.localApplied;
     }
     m.imports.assign(imports.begin(),imports.end());
     m.relocationValid=true;
     if(relocated)*relocated=std::move(b);
     m.detail="Analysis-only relocations; full symbol binding and game execution unavailable";
     return m;
+}
+namespace {
+using Reader=std::function<bool(const std::string&,nso::Bytes&)>;
+bool readModule(const std::filesystem::path& path,nso::Bytes& bytes){
+    std::error_code ec;
+    auto st=std::filesystem::symlink_status(path,ec);
+    if(ec||!std::filesystem::is_regular_file(st))return false;
+    auto size=std::filesystem::file_size(path,ec);
+    if(ec||size>cap)return false;
+    bytes.resize(static_cast<std::size_t>(size));
+    std::ifstream in(path,std::ios::binary);
+    return bool(in.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(size)));
+}
+void planAndLink(Inventory& out,const Reader& reader){
+    std::sort(out.modules.begin(),out.modules.end(),[](auto& a,auto& b){return a.name<b.name;});
+    std::uint64_t next=0x40000000;
+    constexpr std::uint64_t limit=0x140000000ull, align=0x10000;
+    std::map<std::string,std::set<std::size_t>> providers;
+    for(std::size_t i=0;i<out.modules.size();++i){
+        auto& m=out.modules[i];
+        if(!m.relocationValid||!m.imageBytes)continue;
+        auto size=(m.imageBytes+align-1)&~(align-1);
+        if(next>limit||size>limit-next){out.complete=false;continue;}
+        m.plannedBase=next;next+=size;
+        providers[m.name].insert(i);
+        if(!m.soname.empty())providers[m.soname].insert(i);
+    }
+    // Snapshot metadata first; never let a failed second pass alter lookup order.
+    auto metadata=out.modules;
+    for(std::size_t i=0;i<metadata.size();++i){
+        const auto& m=metadata[i];
+        if(!m.plannedBase)continue;
+        LinkContext context;context.base=m.plannedBase;
+        std::set<std::size_t> scope;
+        std::vector<std::string> missing;
+        bool scopeComplete=true;
+        for(const auto& n:m.needed){
+            auto it=providers.find(n);
+            if(it==providers.end()||it->second.size()!=1){missing.push_back(n);scopeComplete=false;continue;}
+            auto index=*it->second.begin();
+            if(index==i){scopeComplete=false;continue;}
+            scope.insert(index);
+            if(!metadata[index].exportsComplete)scopeComplete=false;
+        }
+        // No guessed binding if a dependency is missing, ambiguous or its
+        // export list is incomplete. Duplicate names are not resolved.
+        if(scopeComplete){
+            std::set<std::string> ambiguous;
+            for(auto index:scope){
+                const auto& provider=metadata[index];
+                for(const auto& e:provider.exports){
+                    auto address=provider.plannedBase+e.offset;
+                    if(!context.symbols.emplace(e.name,address).second)ambiguous.insert(e.name);
+                }
+            }
+            for(const auto& n:ambiguous)context.symbols.erase(n);
+        }
+        nso::Bytes bytes;
+        if(!reader(m.name,bytes)){out.complete=false;out.modules[i].detail="Could not reread module for linking";continue;}
+        auto linked=inspect(bytes,nullptr,&context);
+        linked.name=m.name;linked.missingDependencies=std::move(missing);
+        if(linked.imageBytes!=m.imageBytes||linked.soname!=m.soname||linked.needed!=m.needed||
+            linked.symbolCount!=m.symbolCount||linked.exports.size()!=m.exports.size()||
+            !std::equal(linked.exports.begin(),linked.exports.end(),m.exports.begin(),[](const Export& a,const Export& b){return a.name==b.name&&a.offset==b.offset;})){
+            out.complete=false;out.modules[i].detail="Module metadata changed between passes";continue;
+        }
+        out.modules[i]=std::move(linked);
+    }
+    // Preserve missing-name diagnostics for invalid modules as well.
+    for(auto& m:out.modules)if(!m.linkAttempted)
+        for(auto& n:m.needed)if(!providers.count(n)||providers[n].size()!=1)m.missingDependencies.push_back(n);
+}
+}
+Inventory linkModules(const std::vector<NamedModule>& modules){
+    Inventory out;out.rootValid=true;out.complete=true;
+    std::set<std::string> names;
+    if(modules.size()>32){out.complete=false;return out;}
+    for(const auto& entry:modules){
+        if(!names.insert(entry.name).second){out.complete=false;return out;}
+        auto m=inspect(entry.file);m.name=entry.name;
+        if((m.name=="main"||m.name=="main.nso")&&m.headerValid)out.mainPresent=true;
+        out.modules.push_back(std::move(m));
+    }
+    planAndLink(out,[&](const std::string& n,nso::Bytes& b){
+        for(const auto& m:modules)if(m.name==n){b=m.file;return true;}return false;
+    });
+    return out;
 }
 Inventory scan(const std::filesystem::path& root){
     Inventory out;std::error_code ec;
@@ -190,10 +302,7 @@ Inventory scan(const std::filesystem::path& root){
         out.modules.push_back(std::move(m));
     }
     if(ec)out.complete=false;
-    std::sort(out.modules.begin(),out.modules.end(),[](auto& a,auto& b){return a.name<b.name;});
-    std::set<std::string> names;
-    for(auto& m:out.modules)if(m.dynamicValid){names.insert(m.name);if(!m.soname.empty())names.insert(m.soname);}
-    for(auto& m:out.modules)for(auto& n:m.needed)if(!names.count(n))m.missingDependencies.push_back(n);
+    planAndLink(out,[&](const std::string& name,nso::Bytes& bytes){return readModule(root/std::filesystem::u8path(name),bytes);});
     return out;
 }
 std::string json(const Inventory& out){
@@ -208,10 +317,12 @@ std::string json(const Inventory& out){
          <<",\"relocation_valid\":"<<m.relocationValid<<",\"symbol_table_known\":"<<m.symbolTableKnown
          <<",\"symbol_count\":"<<m.symbolCount<<",\"relative_applied\":"<<m.relativeApplied
          <<",\"local_applied\":"<<m.localApplied<<",\"unresolved\":"<<m.unresolved<<",\"unsupported\":"<<m.unsupported
+         <<",\"planned_base\":"<<m.plannedBase<<",\"link_attempted\":"<<m.linkAttempted
+         <<",\"external_applied\":"<<m.externalApplied<<",\"export_count\":"<<m.exports.size()<<",\"exports_complete\":"<<m.exportsComplete
          <<",\"soname\":"<<quote(m.soname)<<",\"needed\":[";
         bool firstName=true;for(auto& n:m.needed){if(!firstName)s<<',';firstName=false;s<<quote(n);}s<<"],\"missing_dependencies\":[";firstName=true;for(auto& n:m.missingDependencies){if(!firstName)s<<',';firstName=false;s<<quote(n);}s<<"],\"imports\":[";firstName=true;for(auto& n:m.imports){if(!firstName)s<<',';firstName=false;s<<quote(n);}s<<"]}";
     }
-    s<<"\n],\n\"boot_blockers\":[\"real_game_module_validation\",\"full_relocation_application\",\"symbol_and_import_resolution\",\"startup_ABI_and_TLS\",\"CPU_and_Horizon_coverage\",\"NVN_and_engine_integration\",\"device_validation\"]\n}\n";return s.str();
+    s<<"\n],\n\"boot_blockers\":[\"real_game_module_validation\",\"full_relocation_application\",\"full_symbol_and_import_resolution\",\"startup_ABI_and_TLS\",\"CPU_and_Horizon_coverage\",\"NVN_and_engine_integration\",\"device_validation\"]\n}\n";return s.str();
 }
 nso::Bytes fixture(){
     // Original synthetic module: TEXT + RODATA + DATA, no copyrighted code.
@@ -243,5 +354,16 @@ nso::Bytes relocationFixture(){
     const std::uint64_t rel[][3]={{0x22e0,1027,0x20},{0x22e8,(1ull<<32)|257,4},{0x22f0,(2ull<<32)|1025,0}};
     for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j)put(b,0x360+24*i+8*j,rel[i][j],8);
     return b;
+}
+std::vector<NamedModule> linkerFixture(){
+    auto consumer=relocationFixture();
+    auto provider=relocationFixture();
+    // Convert DT_NEEDED to DT_SONAME and define the ordinary global symbol.
+    put(provider,0x160,14,8);
+    put(provider,0x260+48+6,1,2);
+    put(provider,0x260+48+8,0x22f8,8);
+    // No third relocation in provider.
+    put(provider,0x390+8,0,8);
+    return {{"main",std::move(consumer)},{"sdk",std::move(provider)}};
 }
 }

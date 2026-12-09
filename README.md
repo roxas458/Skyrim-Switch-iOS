@@ -2,7 +2,7 @@
 
 Experimental compatibility-layer project targeting the Nintendo Switch edition of Skyrim on iOS. Independent of the PC-edition project.
 
-## 0.12.1 — Module Validation & Relocation Support (analysis prototype)
+## 0.12.2 — Dynamic Linker Foundation (analysis prototype)
 
 This version builds a native iOS diagnostic shell, portable C++ runtime foundation, local game resource scanner and an NSO structural parser with analysis-only segment loading. It does **not** load or execute Skyrim or implement full Horizon OS or NVN. It includes synthetic kernel and backend-neutral graphics models. A limited A64-to-C++ translator handles synthetic instruction regions. No game binaries, assets, firmware or keys are included. Use only legally obtained game data where permitted.
 
@@ -62,7 +62,7 @@ Open mobile input test to use independent touch movement and camera pads, action
 Run integration test in the app or run ./build/engine_probe on the host. An original six-instruction NSO fixture is decoded and interpreted through the prototype Horizon heap syscall and guest load/store functions. It verifies X3=42, one SVC and a return. Graphics, PCM and input models are checked independently in the same report. Device Metal/audio/input tests are separate. The static translator does not yet support the new SVC/LDR/STR instructions. The optional CLI argument is a locally accessible NSO file for bounded static inspection only, not execution. See docs/INTEGRATION.md.
 
 ## Boot preparation
-Run ./build/boot_probe for an original synthetic MOD0 fixture, or ./build/boot_probe /path/to/accessible/modules for local static inspection. On iOS, place legally accessible modules directly in Documents/Modules, then tap Inspect boot modules. The app writes boot-report.json. Reports cover NSO headers, candidate entry branch, MOD0, bounded dynamic metadata, dependency names and RELA counts. Supported RELA entries are applied only to a disposable non-executable analysis buffer using a fixed synthetic guest base. SysV DT_HASH bounds the dynamic symbol table; only defined local symbols are resolved. Unresolved imports, unsupported relocation forms and missing dependency name matches are reported. No actual linking or game execution. See docs/BOOT.md.
+Run ./build/boot_probe for an original synthetic MOD0 fixture, or ./build/boot_probe /path/to/accessible/modules for local static inspection. On iOS, place legally accessible modules directly in Documents/Modules, then tap Inspect boot modules. The app writes boot-report.json. Reports cover NSO headers, candidate entry branch, MOD0, bounded dynamic metadata, dependency names and RELA counts. Supported RELA entries are applied only to a disposable non-executable analysis buffer using planned synthetic guest bases. SysV DT_HASH bounds the dynamic symbol table; only defined local symbols are resolved. Unresolved imports, unsupported relocation forms and missing dependency name matches are reported. The two-pass planner resolves a restricted subset of undefined global symbols from unambiguous direct dependencies. No executable mapping or game execution. See docs/BOOT.md.
 
 ## Next milestone
-0.12.2 — Dynamic Linker Foundation: symbol lookup and module address planning, guided by a real local metadata report if available. Gameplay milestones remain gated on genuine boot.
+0.12.3 — Module Startup Preparation: inspect initialization arrays and model TLS/startup requirements. Actual game metadata is still needed. Gameplay milestones remain gated on genuine boot.
