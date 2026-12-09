@@ -32,7 +32,7 @@ jobs:
           app="$(find build-ios -type d -name SkyrimSwitchIOS.app -print -quit)"
           test -n "$app"
           file "$app/SkyrimSwitchIOS"
-          lipo -verify_arch arm64 "$app/SkyrimSwitchIOS"
+          lipo "$app/SkyrimSwitchIOS" -verify_arch arm64
           mkdir -p package/Payload
           ditto "$app" package/Payload/SkyrimSwitchIOS.app
           (cd package && ditto -c -k --keepParent Payload ../SkyrimSwitchIOS-0.5.0-unsigned.ipa)
