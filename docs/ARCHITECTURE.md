@@ -4,7 +4,7 @@
 - Data: implemented bounded local directory scanning, candidate resource detection and JSON inventory. File names and sizes are not format/integrity validation or runtime mounting. Actual Switch resource fixtures and device import testing remain pending.
 - Modules: implemented NSO0 header/segment checks, bounded analysis-only buffer construction, raw LZ4 decoding and zero-filled BSS. Hash validation, relocations, dynamic linking and actual game module testing remain pending. No executable mapping.
 - CPU: experimental A64 decoder, basic-block leaders and C++ source emission for a bounded integer/control-flow subset. Host build compiles a generated synthetic test; iOS build uses the same host-generated C++ in a native static library. Device validation is pending. Real game translation, memory, relocations and ABI boundaries remain pending.
-- OS: implement required service semantics only after observing legitimate test cases.
+- OS: initial standalone heap/page permissions, event handle table and SVC-style dispatch model with synthetic tests. Real ABI, translated-code integration, threading, synchronization scheduling and IPC remain pending.
 - Graphics: translate required graphics semantics to Metal; no assumption of shader or GPU compatibility.
 - Boot: require genuine engine initialization on a device before reporting success.
 - Gameplay: require rendered playable scenes, controls, audio, saves and repeatable tests.

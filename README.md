@@ -2,9 +2,9 @@
 
 Experimental compatibility-layer project targeting the Nintendo Switch edition of Skyrim on iOS. Independent of the PC-edition project.
 
-## 0.5.0 — Native iOS Runtime (synthetic fixture)
+## 0.6.0 — Horizon OS Compatibility (prototype)
 
-This version builds a native iOS diagnostic shell, portable C++ runtime foundation, local game resource scanner and an NSO structural parser with analysis-only segment loading. It does **not** load or execute Skyrim or implement Horizon OS or NVN. A limited A64-to-C++ translator handles synthetic instruction regions. No game binaries, assets, firmware or keys are included. Use only legally obtained game data where permitted.
+This version builds a native iOS diagnostic shell, portable C++ runtime foundation, local game resource scanner and an NSO structural parser with analysis-only segment loading. It does **not** load or execute Skyrim or implement full Horizon OS or NVN. It includes a synthetic kernel model. A limited A64-to-C++ translator handles synthetic instruction regions. No game binaries, assets, firmware or keys are included. Use only legally obtained game data where permitted.
 
 ## Build
 Host tests:
@@ -36,10 +36,13 @@ Windows multi-config builds may place the executable in build/Release. Exit code
 After a host build, run `./build/nso_inspect /path/to/accessible/module` (Windows: build/Release/nso_inspect.exe for multi-config builds). The tool reads the header and validates segment ranges without executing or extracting any protected content. Extensionless modules are accepted if structurally valid. The C++ API can construct a non-executable byte image from a supplied NSO byte buffer, including raw LZ4 segments and zero-filled BSS. See docs/NSO.md for limitations. The iOS runtime links the library; module inspection UI is not implemented yet.
 
 ## A64 static translation prototype
-The host tool `a64_translate d2800060 d65f03c0` emits C++ for a small instruction region. It rejects unsupported words and out-of-region direct branches. Host CI compiles and runs a generated synthetic program. No real Skyrim code has been translated; no guest memory, system calls, ABI, dynamic linking or JIT. See docs/A64.md.
+The host tool `a64_translate d2800060 d65f03c0` emits C++ for a small instruction region. It rejects unsupported words and out-of-region direct branches. Host CI compiles and runs a generated synthetic program. No real Skyrim code has been translated; the translator is not connected to guest memory or SVC dispatch; no complete ABI, dynamic linking or JIT. See docs/A64.md.
 
 ## Native runtime self-test
 The host translator generates C++ during the build. The generated synthetic loop is compiled into both the host test and the iOS app; no code is generated or loaded at runtime. The app runs the test on startup and exposes Run ARM64 self-test. Expected X0=0, X1=42 and PASS. A JSON report is saved as native-runtime-report.json in Documents. A successful CI build does not prove execution on an actual iPhone; obtain the report from a signed test installation before claiming device validation. The synthetic fixture is not Skyrim code.
 
+## Horizon model
+The portable C++ model provides a bounded guest heap, per-page read/write permissions, region queries, event handles and a limited SVC-style dispatcher. The iOS app runs a synthetic self-test at startup and on demand. See docs/HORIZON.md. Internal result codes and register conventions are not the real Horizon ABI. No actual game calls have been handled.
+
 ## Next milestone
-0.6.0 — Horizon OS Compatibility: begin portable service and guest-memory models using synthetic tests.
+0.7.0 — NVN Graphics Compatibility: prototype graphics resource and command models, with real rendering deferred to the Metal stage. Complete Horizon compatibility remains open.

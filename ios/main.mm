@@ -2,6 +2,7 @@
 #include "port/runtime.hpp"
 #include "port/game_data.hpp"
 #include "port/native_fixture.hpp"
+#include "port/horizon.hpp"
 
 @interface PortDelegate : UIResponder <UIApplicationDelegate>
 @property(nonatomic, strong) UIWindow *window;
@@ -11,6 +12,7 @@
     UILabel *_dataStatus;
     UIButton *_scanButton;
     UILabel *_fixtureStatus;
+    UILabel *_horizonStatus;
 }
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     (void)application; (void)options;
@@ -43,7 +45,13 @@
     UIButton *fixtureButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [fixtureButton setTitle:@"Run ARM64 self-test" forState:UIControlStateNormal];
     [fixtureButton addTarget:self action:@selector(runFixture) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, status, _fixtureStatus, fixtureButton, _dataStatus, _scanButton]];
+    _horizonStatus = [UILabel new];
+    _horizonStatus.numberOfLines = 0;
+    _horizonStatus.textAlignment = NSTextAlignmentCenter;
+    UIButton *horizonButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [horizonButton setTitle:@"Run Horizon model test" forState:UIControlStateNormal];
+    [horizonButton addTarget:self action:@selector(runHorizon) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[title, status, _fixtureStatus, fixtureButton, _horizonStatus, horizonButton, _dataStatus, _scanButton]];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.spacing = 20;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -66,8 +74,15 @@
     self.window.rootViewController = controller;
     [self.window makeKeyAndVisible];
     [self runFixture];
+    [self runHorizon];
     [self scanData];
     return YES;
+}
+- (void)runHorizon {
+    bool passed = false;
+    try { passed = port::horizon::selfTest(); } catch (...) {}
+    _horizonStatus.text = passed ? @"Horizon synthetic model: PASS" : @"Horizon synthetic model: FAIL";
+    _horizonStatus.textColor = passed ? UIColor.systemGreenColor : UIColor.systemRedColor;
 }
 - (void)runFixture {
     try {
