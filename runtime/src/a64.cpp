@@ -23,6 +23,9 @@ Instruction decode(std::uint32_t w) noexcept {
         if(!d.wide && d.shift>=32) return d;
         d.immediate=std::uint64_t((w>>5)&0xffff)<<d.shift;
         d.op=((w>>29)&3)==2?Op::movz:((w>>29)&3)==0?Op::movn:Op::movk;
+    } else if((w&0x1f000000u)==0x10000000u) {
+        d.op=(w>>31)?Op::adrp:Op::adr;d.wide=true;
+        d.displacement=sign((((w>>5)&0x7ffffu)<<2)|((w>>29)&3),21)*(d.op==Op::adrp?4096:1);
     } else if((w&0x1f800000u)==0x11000000u) {
         const bool sub=(w&(1u<<30))!=0,flags=(w&(1u<<29))!=0;
         d.op=flags?(sub?Op::subs:Op::adds):(sub?Op::sub:Op::add);
@@ -51,10 +54,51 @@ Instruction decode(std::uint32_t w) noexcept {
     } else if((w&0xbfc00000u)==0xb9000000u || (w&0xbfc00000u)==0xb9400000u) {
         d.op=(w&(1u<<22))?Op::ldr:Op::str;
         d.immediate=std::uint64_t((w>>10)&0xfff)*(d.wide?8:4);
+    } else if((w&0x3f000000u)==0x18000000u) {
+        // Integer LDR literal (W/X) and LDRSW literal; exclude PRFM/SIMD.
+        unsigned opc=w>>30;if(opc==3)return d;
+        d.op=Op::memory;d.mode=5;d.kind=opc==2?2:1;
+        d.size=opc==1?8:4;d.wide=opc!=0;
+        d.displacement=sign((w>>5)&0x7ffffu,19)*4;
+    } else if((w&0x3f000000u)==0x39000000u ||
+              (w&0x3f200000u)==0x38000000u ||
+              (w&0x3f200c00u)==0x38200800u) {
+        unsigned scale=w>>30,opc=(w>>22)&3;
+        if((scale==3&&opc>=2)||(scale==2&&opc==3))return d;
+        d.size=1u<<scale;d.kind=opc;d.wide=scale==3||opc==2;
+        if((w&0x3f000000u)==0x39000000u){
+            d.mode=0;d.immediate=std::uint64_t((w>>10)&0xfff)*d.size;
+        }else if(w&(1u<<21)){
+            d.mode=4;d.rm=(w>>16)&31;d.condition=(w>>13)&7;
+            if(d.condition!=2&&d.condition!=3&&d.condition!=6&&d.condition!=7)return d;
+            d.shift=(w&(1u<<12))?scale:0;
+        }else{
+            unsigned mode=(w>>10)&3;if(mode==2)return d;
+            d.mode=mode==0?1:mode==1?2:3;
+            d.displacement=sign((w>>12)&0x1ffu,9);
+            if(d.mode!=1&&d.rn!=31&&d.rd==d.rn)return d;
+        }
+        d.op=Op::memory;
     } else if(((w&0xfffffc1fu)==0xd61f0000u||(w&0xfffffc1fu)==0xd63f0000u)&&d.rn!=31) {
         d.op=(w&(1u<<21))?Op::blr:Op::br;
     } else if((w&0xfffffc1fu)==0xd65f0000u && d.rn!=31) d.op=Op::ret;
     return d;
+}
+std::uint64_t signExtend(std::uint64_t value,unsigned bits) noexcept {
+    if(!bits||bits>64)return 0;
+    if(bits==64)return value;
+    auto mask=(1ull<<bits)-1;value&=mask;
+    return (value&(1ull<<(bits-1)))?(value|~mask):value;
+}
+bool offsetAddress(std::uint64_t base,std::uint64_t offset,bool signedOffset,unsigned shift,std::uint64_t& result) noexcept {
+    if(shift>=64)return false;
+    bool negative=signedOffset&&(offset>>63);
+    auto magnitude=negative?~offset+1:offset;
+    if(magnitude>(UINT64_MAX>>shift))return false;
+    magnitude<<=shift;
+    if(negative){if(magnitude>base)return false;result=base-magnitude;}
+    else{if(magnitude>UINT64_MAX-base)return false;result=base+magnitude;}
+    return true;
 }
 AluResult arithmetic(std::uint64_t a,std::uint64_t b,bool wide,bool subtract) noexcept {
     const std::uint64_t mask=wide?UINT64_MAX:0xffffffffull,signBit=wide?(1ull<<63):(1ull<<31);
@@ -96,7 +140,7 @@ Translation translate(const std::vector<std::uint32_t>& words) {
     auto target=[](std::size_t i,const Instruction& d){return std::int64_t(i)+d.displacement/4;};
     for(std::size_t i=0;i<words.size();++i) {
         auto d=decode(words[i]); decoded.push_back(d);
-        if(d.op==Op::unsupported||d.op==Op::svc||d.op==Op::ldr||d.op==Op::str||d.op==Op::bl||d.op==Op::blr||d.op==Op::br||d.op==Op::adds||d.op==Op::subs||d.op==Op::bcond||d.op==Op::logical||d.op==Op::ldp||d.op==Op::stp) {t.error="Unsupported word at index "+std::to_string(i);return t;}
+        if(d.op==Op::unsupported||d.op==Op::svc||d.op==Op::ldr||d.op==Op::str||d.op==Op::bl||d.op==Op::blr||d.op==Op::br||d.op==Op::adds||d.op==Op::subs||d.op==Op::bcond||d.op==Op::logical||d.op==Op::ldp||d.op==Op::stp||d.op==Op::adr||d.op==Op::adrp||d.op==Op::memory) {t.error="Unsupported word at index "+std::to_string(i);return t;}
         if(d.op==Op::b||d.op==Op::cbz||d.op==Op::cbnz) {
             auto j=target(i,d);
             if(j<0||j>=static_cast<std::int64_t>(words.size())) {t.error="Branch outside translation region at index "+std::to_string(i);return t;}

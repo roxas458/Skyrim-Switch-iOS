@@ -17,7 +17,7 @@ int main(){
     d=decode(0xa8c17bfd);if(d.op!=Op::ldp||d.mode!=1||d.displacement!=16)return 12;
     d=decode(0x54000161);if(d.op!=Op::bcond||d.condition!=1||d.displacement!=44)return 13;
     if(translate({0xf100a41f})||translate({0xa9bf7bfd})||translate({0x54000161}))return 14;
-    auto r=run();if(!r.passed()||r.steps!=53||r.conditionalBranches!=4||r.takenConditions||r.pairTransfers!=2||r.flagUpdates!=4)return 15;
+    auto r=run(256,FixtureMode::expanded);if(!r.passed()||r.steps!=53||r.conditionalBranches!=4||r.takenConditions||r.pairTransfers!=2||r.flagUpdates!=4)return 15;
     auto bad=run(256,FixtureMode::flagFailure);if(bad.passed()||bad.stop!=Stop::returned||bad.x0!=0||bad.takenConditions!=1||bad.pairTransfers!=2)return 16;
     if(json(r).find("\"pair_transfers\":2")==std::string::npos)return 17;
     return 0;

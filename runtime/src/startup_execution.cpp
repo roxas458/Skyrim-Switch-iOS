@@ -41,7 +41,7 @@ std::vector<boot::NamedModule> fixture(FixtureMode mode){
     if(mode==FixtureMode::badReturn)put(rtld.file,0x13c,0xd65f0000); // RET X0
     if(mode==FixtureMode::stackMismatch)put(rtld.file,0x138,0xd10043ff); // SUB SP,SP,16
     if(mode==FixtureMode::unresolved)f.erase(f.begin()+1);
-    const bool nested=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber||mode==FixtureMode::expanded||mode==FixtureMode::flagFailure;
+    const bool nested=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber||mode==FixtureMode::expanded||mode==FixtureMode::flagFailure||mode==FixtureMode::addressing||mode==FixtureMode::badDataAddress||mode==FixtureMode::badLiteral;
     if(nested){
         // The rtld fixture imports the SDK function through a relocated DATA slot.
         // Set DT_NEEDED rather than SONAME; the original linker fixture has
@@ -91,6 +91,24 @@ std::vector<boot::NamedModule> fixture(FixtureMode mode){
             for(unsigned i=0;i<sizeof(leaf)/sizeof(leaf[0]);++i)put(f[1].file,0x160+i*4,leaf[i]);
             if(mode==FixtureMode::flagFailure)put(f[1].file,0x168,0xf100a81f);
         }
+        if(mode==FixtureMode::addressing||mode==FixtureMode::badDataAddress||mode==FixtureMode::badLiteral){
+            // Replace the fixed absolute address of the imported SDK slot
+            // with a PC-relative ADRP + ADD pair.
+            put(rtld.file,0x144,0xd0000009);
+            put(rtld.file,0x148,0x910bc129);
+            // DATA+0x2d0 is unused by this synthetic module's metadata.
+            const std::uint32_t leaf[]={
+                0xa9bf7bfd,0xd000000c,0x910b418c,0x52901fed,
+                0x7900018d,0x3940018e,0x3980018f,0x79c00190,
+                0x79400191,0xd280002a,0x382a698e,0x386a698d,
+                0x1000014a,0xb940014b,0x18000108,0x38401187,
+                0x38001d8e,0x385ff58d,0x91000400,0xa8c17bfd,0xd65f03c0
+            };
+            for(unsigned i=0;i<sizeof(leaf)/sizeof(leaf[0]);++i)put(f[1].file,0x160+i*4,leaf[i]);
+            put(f[1].file,0x1b8,0x12345678);
+            if(mode==FixtureMode::badDataAddress)put(f[1].file,0x164,0x9000000c);
+            if(mode==FixtureMode::badLiteral)put(f[1].file,0x198,0x18002008);
+        }
     }
     f.push_back(std::move(rtld));return f;
 }
@@ -110,7 +128,8 @@ const char* stopName(Stop s){
 }
 Report run(std::uint64_t budget,FixtureMode mode){
     Report r;
-    r.guestFixture=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber||mode==FixtureMode::expanded||mode==FixtureMode::flagFailure;
+    r.guestFixture=mode==FixtureMode::guest||mode==FixtureMode::invalidTarget||mode==FixtureMode::recursion||mode==FixtureMode::clobber||mode==FixtureMode::expanded||mode==FixtureMode::flagFailure||mode==FixtureMode::addressing||mode==FixtureMode::badDataAddress||mode==FixtureMode::badLiteral;
+    r.dataFixture=mode==FixtureMode::addressing||mode==FixtureMode::badDataAddress||mode==FixtureMode::badLiteral;
     auto modules=fixture(mode);boot::LinkedImages images;
     auto inventory=boot::linkModules(modules,&images);auto plan=startup::plan(inventory);
     if(!plan.ready||!plan.rtldPresent||images.size()!=modules.size())return r;
@@ -234,6 +253,39 @@ Report run(std::uint64_t budget,FixtureMode mode){
                 if((d.op==Op::cbz&&!v)||(d.op==Op::cbnz&&v))next=static_cast<std::uint64_t>(static_cast<std::int64_t>(pc)+d.displacement);
                 break;
             }
+            case Op::adr:case Op::adrp:{
+                auto base=d.op==Op::adrp?pc&~0xfffull:pc;std::uint64_t address=0;
+                if(!a64::offsetAddress(base,static_cast<std::uint64_t>(d.displacement),true,0,address))return Stop::memoryFault;
+                write(d.rd,address,true,false);++r.addressOps;break;
+            }
+            case Op::memory:{
+                auto base=d.mode==5?pc:read(d.rn,true);
+                std::uint64_t address=0,adjusted=0;
+                if(d.mode!=5&&d.rn==31&&base%16)return Stop::memoryFault;
+                if(d.mode==0){
+                    if(!a64::offsetAddress(base,d.immediate,false,0,adjusted))return Stop::memoryFault;
+                }else if(d.mode==4){
+                    auto index=read(d.rm,false);
+                    if(d.condition==2||d.condition==6)index=static_cast<std::uint32_t>(index);
+                    if(d.condition==6)index=a64::signExtend(index,32);
+                    if(!a64::offsetAddress(base,index,d.condition>=6,d.shift,adjusted))return Stop::memoryFault;
+                    ++r.registerOffsets;
+                }else if(!a64::offsetAddress(base,static_cast<std::uint64_t>(d.displacement),true,0,adjusted))return Stop::memoryFault;
+                address=d.mode==2?base:adjusted;
+                const bool writeback=d.mode==2||d.mode==3;
+                if(writeback&&d.rn==31&&(adjusted%16||!contains(plan.stackBase,plan.stack.size(),adjusted,0)))return Stop::stackMismatch;
+                auto value=read(d.rd,false);bool store=d.kind==0;
+                if(!memory(address,d.size,store,value))return Stop::memoryFault;
+                if(store)++r.dataStores;
+                else{
+                    ++r.dataLoads;
+                    if(d.kind>=2){value=a64::signExtend(value,d.size*8);++r.signedLoads;}
+                    if(d.mode==5)++r.literalLoads;
+                    write(d.rd,value,d.wide,false);
+                }
+                if(writeback){write(d.rn,adjusted,true,true);++r.writebacks;}
+                break;
+            }
             case Op::ldr:case Op::str:{
                 auto addr=read(d.rn,true);
                 if(d.immediate>UINT64_MAX-addr)return Stop::memoryFault;
@@ -271,6 +323,14 @@ Report run(std::uint64_t budget,FixtureMode mode){
     r.stop=call(plan.entryModule,plan.pc,"entry");
     r.entryExecuted=r.stop==Stop::returned;
     r.x0=regs[0];memory(plan.sp,8,false,r.stackValue);
+    if(r.dataFixture&&r.entryExecuted){
+        std::uint64_t global=0;
+        auto sdk=std::find_if(regions.begin(),regions.end(),[](const auto& v){return v.name=="sdk";});
+        r.dataVerified=sdk!=regions.end()&&memory(sdk->base+0x22d0,2,false,global)&&global==0xffff&&
+            regs[7]==255&&regs[8]==0x12345678&&regs[11]==0x12345678&&
+            regs[12]==sdk->base+0x22d0&&regs[13]==255&&regs[14]==255&&
+            regs[15]==UINT64_MAX&&regs[16]==0xffff80ff&&regs[17]==0x80ff;
+    }
     return r;
 }
 std::string json(const Report& r){
@@ -280,6 +340,9 @@ std::string json(const Report& r){
        <<",\n\"calls\":"<<r.calls<<",\n\"max_call_depth\":"<<r.maxDepth<<",\n\"module_transitions\":"<<r.moduleTransitions
        <<",\n\"conditional_branches\":"<<r.conditionalBranches<<",\n\"taken_conditions\":"<<r.takenConditions
        <<",\n\"pair_transfers\":"<<r.pairTransfers<<",\n\"flag_updates\":"<<r.flagUpdates
+       <<",\n\"address_ops\":"<<r.addressOps<<",\n\"data_loads\":"<<r.dataLoads<<",\n\"data_stores\":"<<r.dataStores
+       <<",\n\"signed_loads\":"<<r.signedLoads<<",\n\"literal_loads\":"<<r.literalLoads<<",\n\"register_offsets\":"<<r.registerOffsets
+       <<",\n\"writebacks\":"<<r.writebacks<<",\n\"data_verified\":"<<r.dataVerified
        <<",\n\"x0\":"<<r.x0<<",\n\"stack_value\":"<<r.stackValue<<",\n\"game_booted\":false,\n\"trace\":[";
     bool first=true;for(const auto& t:r.trace){if(!first)s<<',';first=false;s<<"\n{\"phase\":\""<<t.phase<<"\",\"module\":\""<<t.module<<"\",\"pc\":"<<t.pc<<",\"word\":"<<t.word<<"}";}
     s<<"\n]}\n";return s.str();
